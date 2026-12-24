@@ -1,0 +1,16 @@
+services:
+  studio:
+    build: .
+    environment:
+      - STUDIO_IMAGE_ENDPOINT
+      - STUDIO_IMAGE_MODEL
+    ports:
+      - "192.168.1.112:8096:8096"
+    volumes:
+      - ../data:/data
+      - ../catalog:/catalog:ro
+      - ../../tls:/tls:ro
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m

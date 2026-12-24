@@ -1,0 +1,284 @@
+import base64
+import hashlib
+import hmac
+import io
+import json
+import os
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+import requests
+from flask import Flask, abort, jsonify, request
+from PIL import Image, ImageOps
+from werkzeug.exceptions import HTTPException
+
+app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 13 * 1024**2
+data = Path(os.getenv('STUDIO_DATA', '/data'))
+source = Path(os.getenv('STUDIO_SOURCE', '/catalog'))
+password = (data/'password').read_text().strip()
+assert password
+key_path = data/'openai'
+alternate = os.getenv('STUDIO_IMAGE_ENDPOINT','').rstrip('/')
+alternate_model = os.getenv('STUDIO_IMAGE_MODEL','')
+alternate_key = data/'alternate'
+pool = ThreadPoolExecutor(max_workers=1)
+models = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']
+if alternate:
+    if not alternate.startswith('https://') or not alternate_model or alternate_model in models:
+        raise ValueError('Provide a separate HTTPS Images API and distinct model name')
+    models.append(alternate_model)
+
+
+@contextmanager
+def db():
+    con = sqlite3.connect(data/'studio.db', timeout=15)
+    con.row_factory = sqlite3.Row
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
+
+
+def png(image):
+    output = io.BytesIO()
+    image.save(output, 'PNG')
+    return output.getvalue()
+
+
+def pixels(raw):
+    try:
+        with Image.open(io.BytesIO(raw), formats=['PNG', 'JPEG', 'WEBP']) as image:
+            if image.width * image.height > 16000000 or image.is_animated:
+                raise ValueError()
+            clean = ImageOps.exif_transpose(image).convert('RGBA')
+            clean.info.clear()
+            return clean
+    except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+        abort(400, 'Use a still PNG, JPEG or WebP up to 16 megapixels.')
+
+
+def store(con, asset, image, kind, job=None):
+    raw = png(image)
+    digest = hashlib.sha256(raw).hexdigest()
+    if kind == 'Game' and con.execute(
+            "SELECT 1 FROM versions WHERE asset=? AND kind='Game' AND digest=?", (asset,digest)).fetchone():
+        return
+    thumb = image.copy()
+    thumb.thumbnail((320,320))
+    return con.execute('''INSERT INTO versions(asset,kind,digest,w,h,raw,thumb,job)
+        VALUES(?,?,?,?,?,?,?,?)''', (asset,kind,digest,*image.size,raw,png(thumb),job)).lastrowid
+
+
+def catalog():
+    for row in json.loads((source/'catalog.json').read_text()):
+        yield row, None
+    for race in sorted((source/'cities').iterdir()):
+        if race.is_dir():
+            label = race.name.replace('_',' ').title()
+            for tier in ['outpost','town','city','metropolis']:
+                file = race/(tier+'.png')
+                yield ['Cities',race.name+'_'+tier,label+' '+tier.title(),label,tier], pixels(file.read_bytes()) if file.exists() else None
+    for folder,kind in [('terrain','Terrain'),('ores','Resources'),('locations','Locations')]:
+        for file in sorted((source/folder).glob('*.png')):
+            im = pixels(file.read_bytes())
+            name = file.stem.replace('_',' ').title()
+            if folder == 'terrain':
+                for i in range(im.width//im.height):
+                    yield [kind,f'{file.stem}_{i+1}',f'{name} {i+1}', '',name], im.crop((i*im.height,0,(i+1)*im.height,im.height))
+            else:
+                yield [kind,file.stem,name,'',''], im
+
+
+def setup():
+    with db() as con:
+        con.executescript('''
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, category,name,race,tag,current INTEGER,prompt TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY,asset,kind,digest,w,h,raw BLOB,thumb BLOB,job,created DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,asset,params,ref,status,cost REAL,usage,created DEFAULT CURRENT_TIMESTAMP);
+        UPDATE jobs SET status='Interrupted. Check billing before retrying.' WHERE status='Running';
+        ''')
+        for row, image in catalog():
+            category, slug, name, race, tag = row
+            asset = category+'-'+slug
+            con.execute('''INSERT INTO assets(id,category,name,race,tag) VALUES(?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name,race=excluded.race,tag=excluded.tag''',
+                (asset,category,name,race,tag))
+            if image:
+                version = store(con,asset,image,'Game')
+                if version:
+                    con.execute("""UPDATE assets SET current=? WHERE id=? AND
+                      (current IS NULL OR current IN (SELECT id FROM versions WHERE kind='Game'))""",(version,asset))
+
+
+setup()
+
+
+@app.before_request
+def auth():
+    user = request.authorization
+    if not user or user.type != 'basic' or user.username != 'admin' or not hmac.compare_digest(
+            (user.password or '').encode(), password.encode()):
+        return 'Sign in to Art Studio',401,{'WWW-Authenticate':'Basic realm="Art Studio"'}
+    if request.method == 'POST' and request.headers.get('X-Studio') != '1':
+        abort(403)
+
+
+@app.after_request
+def headers(response):
+    response.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+        'Content-Security-Policy':"default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+    return response
+
+
+@app.errorhandler(HTTPException)
+def error(exc):
+    return jsonify(error=exc.description),exc.code
+
+
+@app.get('/')
+def index():
+    return app.send_static_file('index.html')
+
+
+def rows(con,sql,args=()):
+    return [dict(row) for row in con.execute(sql,args)]
+
+
+@app.get('/api')
+def overview():
+    with db() as con:
+        assets = rows(con,'''SELECT a.*,coalesce(v.kind,'Missing') status,
+            (SELECT count(*) FROM versions WHERE asset=a.id AND kind!='Reference') total
+            FROM assets a LEFT JOIN versions v ON v.id=a.current ORDER BY a.rowid''')
+        jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
+        return jsonify(assets=assets,jobs=jobs,key=key_path.exists(),models=models,
+                       alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
+
+
+@app.get('/image/<int:version>')
+def image(version):
+    with db() as con:
+        field = 'thumb' if 'small' in request.args else 'raw'
+        row = con.execute(f'SELECT {field} FROM versions WHERE id=?',(version,)).fetchone()
+        if not row:
+            abort(404)
+        return row[0],200,{'Content-Type':'image/png'}
+
+
+@app.post('/key')
+def key():
+    value = request.form.get('key','').strip()
+    path = alternate_key if alternate and request.form.get('provider')=='alternate' else key_path
+    if not value:
+        path.unlink(missing_ok=True)
+    else:
+        if not value.isascii() or not value.isprintable() or len(value)>512:
+            abort(400,'Invalid key')
+        temp = path.with_suffix('.new')
+        temp.touch(mode=0o600)
+        temp.write_text(value)
+        temp.replace(path)
+    return jsonify(ok=True)
+
+
+@app.route('/asset/<asset>',methods=['GET','POST'])
+def detail(asset):
+    with db() as con:
+        if not con.execute('SELECT 1 FROM assets WHERE id=?',(asset,)).fetchone():
+            abort(404)
+        if request.method == 'POST':
+            change(con,asset)
+        return jsonify(rows(con,'''SELECT id,kind,w,h,job,created FROM versions
+            WHERE asset=? ORDER BY id DESC''',(asset,)))
+
+
+def change(con,asset):
+    f = request.form
+    op = f['op']
+    if op in ('upload','reference'):
+        v = store(con,asset,pixels(request.files['file'].read()),'Upload' if op=='upload' else 'Reference')
+        if op == 'upload':
+            con.execute('UPDATE assets SET current=? WHERE id=?',(v,asset))
+        return
+    if op == 'select':
+        if not con.execute("SELECT 1 FROM versions WHERE id=? AND asset=? AND kind!='Reference'",(f['v'],asset)).fetchone():
+            abort(400)
+        con.execute('UPDATE assets SET current=? WHERE id=?',(f['v'],asset))
+        return
+    prompt = f['prompt'].strip()
+    if not prompt or len(prompt)>8000:
+        abort(400,'Enter a prompt of up to 8,000 characters.')
+    con.execute('UPDATE assets SET prompt=? WHERE id=?',(prompt,asset))
+    if op == 'save':
+        return
+    if op != 'generate':
+        abort(400)
+    if not (alternate_key if alternate and f['model']==alternate_model else key_path).exists():
+        abort(409,'Add a provider key in Settings.')
+    options = dict(model=models, quality=['low','medium','high'],background=['transparent','opaque'],
+                   size=['1024x1024','1536x1024','1024x1536'],n=['1','2','3','4'])
+    if any(f[k] not in choices for k,choices in options.items()):
+        abort(400)
+    params = {k:f[k] for k in options}
+    params.update(prompt=prompt,n=int(f['n']),output_format='png')
+    ref = f.get('ref') or None
+    if ref and not con.execute('SELECT 1 FROM versions WHERE id=? AND asset=?',(ref,asset)).fetchone():
+        abort(400)
+    if con.execute("SELECT 1 FROM jobs WHERE status='Running'").fetchone():
+        abort(409,'Wait for the current generation to finish.')
+    job = con.execute("INSERT INTO jobs(asset,params,ref,status) VALUES(?,?,?,'Running')",
+                      (asset,json.dumps(params),ref)).lastrowid
+    con.commit()
+    pool.submit(generate,job,asset,params,ref)
+
+
+def estimate(usage):
+    parts = usage.get('input_tokens_details') or {}
+    if 'output_tokens' not in usage or 'text_tokens' not in parts:
+        return None
+    return (parts['text_tokens']*5 + parts.get('image_tokens',0)*8 + usage['output_tokens']*30)/1e6
+
+
+def generate(job,asset,params,ref):
+    usage = {}
+    status = 'Failed to process result. Check provider usage before retrying.'
+    try:
+        custom = alternate and params['model']==alternate_model
+        secret = alternate_key if custom else key_path
+        headers = {'Authorization':'Bearer '+secret.read_text()}
+        url = (alternate if custom else 'https://api.openai.com/v1')+'/images/'
+        if ref:
+            with db() as con:
+                raw = con.execute('SELECT raw FROM versions WHERE id=?',(ref,)).fetchone()[0]
+            args = dict(data=params,files={'image':('reference.png',raw,'image/png')})
+            url += 'edits'
+        else:
+            args = dict(json=params)
+            url += 'generations'
+        response = requests.post(url,headers=headers,timeout=(10,300),allow_redirects=False,**args)
+        if response.status_code != 200:
+            status = {401:'Invalid key',403:'Model access denied',429:'Check quota or rate limit',
+                      400:'Provider rejected inputs. Check prompt, model and settings.'}.get(
+                          response.status_code, f'Provider error {response.status_code}')
+            return
+        result = response.json()
+        usage = result.get('usage') or {}
+        images = [pixels(base64.b64decode(item['b64_json'])) for item in result['data']]
+        if images:
+            with db() as con:
+                for img in images:
+                    store(con,asset,img,'Generated',job)
+            status = 'Complete'
+    except requests.RequestException:
+        status = 'Connection failed. Check provider usage before retrying.'
+    except Exception:
+        app.logger.error('Image job %s could not be processed', job)
+    finally:
+        with db() as con:
+            con.execute('UPDATE jobs SET status=?,cost=?,usage=? WHERE id=?',
+                        (status,None if custom else estimate(usage),json.dumps(usage),job))
