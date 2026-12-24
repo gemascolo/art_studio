@@ -66,3 +66,45 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(overview()['assets'][0]['current'],uploaded)
         post('/key',key='')
         self.assertFalse(overview()['key'])
+
+    def test_google(self):
+        client = app.app.test_client()
+        auth = ('admin','secret')
+        def post(path, **data):
+            return client.post(path, auth=auth, headers={'X-Studio':'1'}, data=data)
+        path = '/asset/Heroes-b'
+        params = dict(op='generate', model=app.google_model, prompt='A castle',
+                      size='1536x1024', quality='auto', background='opaque', n=1)
+        post('/key',provider='openai',key='openai-test')
+        self.assertEqual(post(path,**params).status_code,409)
+        self.assertEqual(post('/key',provider='google',key='google-test').status_code,200)
+        overview = client.get('/api',auth=auth)
+        self.assertTrue(overview.json['googleKey'])
+        self.assertNotIn(b'google-test',overview.data)
+        self.assertEqual(post(path,**dict(params,n=2)).status_code,400)
+        image = app.png(Image.new('RGBA',(8,8)))
+        ref = post(path,op='reference',file=(io.BytesIO(image),'b.png')).json[0]['id']
+        inline = dict(mimeType='image/png',data=base64.b64encode(image).decode())
+        response = Mock(status_code=200)
+        response.json.return_value = dict(candidates=[dict(content=dict(parts=[dict(inlineData=inline)]))],
+                                          usageMetadata=dict(totalTokenCount=20))
+        with patch('app.requests.post',return_value=response) as provider:
+            for reference in ['',ref,None]:
+                if reference is None:
+                    response.json.return_value = {'promptFeedback':{'blockReason':'SAFETY'}}
+                self.assertEqual(post(path,ref=reference or '',**params).status_code,200)
+                app.pool.submit(lambda: None).result(timeout=5)
+                call = provider.call_args
+                self.assertTrue(call.args[0].endswith(app.google_model+':generateContent'))
+                self.assertEqual(call.kwargs['headers'],{'x-goog-api-key':'google-test'})
+                body = call.kwargs['json']
+                self.assertEqual(body['generationConfig']['imageConfig']['aspectRatio'],'3:2')
+                parts = body['contents'][0]['parts']
+                self.assertEqual(parts,[{'text':'A castle'}]+([{'inlineData':inline}] if reference else []))
+                job = client.get('/api',auth=auth).json['jobs'][0]
+                self.assertIn('no image' if reference is None else 'Complete',job['status'])
+                self.assertIsNone(job['cost'])
+        post('/key',provider='google',key='')
+        self.assertFalse(app.keys['google'].exists())
+        self.assertEqual(app.key_path.read_text(),'openai-test')
+        post('/key',key='')

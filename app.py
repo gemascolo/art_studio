@@ -26,7 +26,11 @@ alternate_model = os.getenv('STUDIO_IMAGE_MODEL','')
 alternate_key = data/'alternate'
 pool = ThreadPoolExecutor(max_workers=1)
 models = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']
+google_model = 'gemini-3.1-flash-image'
+models.append(google_model)
+keys = {'openai': key_path, 'google': data/'google'}
 if alternate:
+    keys['alternate'] = alternate_key
     if not alternate.startswith('https://') or not alternate_model or alternate_model in models:
         raise ValueError('Provide a separate HTTPS Images API and distinct model name')
     models.append(alternate_model)
@@ -157,6 +161,7 @@ def overview():
             FROM assets a LEFT JOIN versions v ON v.id=a.current ORDER BY a.rowid''')
         jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
         return jsonify(assets=assets,jobs=jobs,key=key_path.exists(),models=models,
+                       googleModel=google_model,googleKey=keys["google"].exists(),
                        alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
 
 
@@ -173,7 +178,9 @@ def image(version):
 @app.post('/key')
 def key():
     value = request.form.get('key','').strip()
-    path = alternate_key if alternate and request.form.get('provider')=='alternate' else key_path
+    path = keys.get(request.form.get('provider','openai'))
+    if path is None:
+        abort(400,'Unknown provider')
     if not value:
         path.unlink(missing_ok=True)
     else:
@@ -218,10 +225,14 @@ def change(con,asset):
         return
     if op != 'generate':
         abort(400)
-    if not (alternate_key if alternate and f['model']==alternate_model else key_path).exists():
+    google = f['model'] == google_model
+    provider = 'google' if google else 'alternate' if alternate and f['model']==alternate_model else 'openai'
+    if not keys[provider].exists():
         abort(409,'Add a provider key in Settings.')
     options = dict(model=models, quality=['low','medium','high'],background=['transparent','opaque'],
                    size=['1024x1024','1536x1024','1024x1536'],n=['1','2','3','4'])
+    if google:
+        options.update(quality=['auto'],background=['opaque'],n=['1'])
     if any(f[k] not in choices for k,choices in options.items()):
         abort(400)
     params = {k:f[k] for k in options}
@@ -248,18 +259,32 @@ def generate(job,asset,params,ref):
     usage = {}
     status = 'Failed to process result. Check provider usage before retrying.'
     try:
+        google = params['model'] == google_model
         custom = alternate and params['model']==alternate_model
-        secret = alternate_key if custom else key_path
-        headers = {'Authorization':'Bearer '+secret.read_text()}
-        url = (alternate if custom else 'https://api.openai.com/v1')+'/images/'
+        raw = None
         if ref:
             with db() as con:
                 raw = con.execute('SELECT raw FROM versions WHERE id=?',(ref,)).fetchone()[0]
-            args = dict(data=params,files={'image':('reference.png',raw,'image/png')})
-            url += 'edits'
+        if google:
+            headers = {'x-goog-api-key': keys['google'].read_text()}
+            url = f'https://generativelanguage.googleapis.com/v1beta/models/{google_model}:generateContent'
+            parts = [{'text': params['prompt']}]
+            if raw:
+                parts.append({'inlineData': {'mimeType': 'image/png',
+                                              'data': base64.b64encode(raw).decode('ascii')}})
+            ratio = {'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params['size']]
+            args = dict(json={'contents': [{'parts': parts}], 'generationConfig': {
+                'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': ratio, 'imageSize': '1K'}}})
         else:
-            args = dict(json=params)
-            url += 'generations'
+            secret = alternate_key if custom else key_path
+            headers = {'Authorization':'Bearer '+secret.read_text()}
+            url = (alternate if custom else 'https://api.openai.com/v1')+'/images/'
+            if raw:
+                args = dict(data=params,files={'image':('reference.png',raw,'image/png')})
+                url += 'edits'
+            else:
+                args = dict(json=params)
+                url += 'generations'
         response = requests.post(url,headers=headers,timeout=(10,300),allow_redirects=False,**args)
         if response.status_code != 200:
             status = {401:'Invalid key',403:'Model access denied',429:'Check quota or rate limit',
@@ -267,8 +292,16 @@ def generate(job,asset,params,ref):
                           response.status_code, f'Provider error {response.status_code}')
             return
         result = response.json()
-        usage = result.get('usage') or {}
-        images = [pixels(base64.b64decode(item['b64_json'])) for item in result['data']]
+        if google:
+            usage = result.get('usageMetadata') or {}
+            images = [pixels(base64.b64decode(part['inlineData']['data']))
+                      for candidate in result.get('candidates', [])
+                      for part in candidate.get('content', {}).get('parts', [])
+                      if not part.get('thought') and part.get('inlineData', {}).get('mimeType','').startswith('image/')]
+            status = 'Google returned no image. Check prompt and safety restrictions.'
+        else:
+            usage = result.get('usage') or {}
+            images = [pixels(base64.b64decode(item['b64_json'])) for item in result['data']]
         if images:
             with db() as con:
                 for img in images:
@@ -281,4 +314,4 @@ def generate(job,asset,params,ref):
     finally:
         with db() as con:
             con.execute('UPDATE jobs SET status=?,cost=?,usage=? WHERE id=?',
-                        (status,None if custom else estimate(usage),json.dumps(usage),job))
+                        (status,None if google or custom else estimate(usage),json.dumps(usage),job))

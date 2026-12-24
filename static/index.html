@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Art Studio · Master of Battles</title><link rel="stylesheet" href="/static/style.css">
+<header><strong><i>✦</i> Master of Battles</strong><span>ART STUDIO</span><div class="grow"></div>
+<button id="history">History</button><button id="settings">Settings</button><a href="https://192.168.1.112:8095/" target="_blank" rel="noopener">Play ↗</a></header>
+<main><div class="row"><h1>Asset library</h1><span id="summary"></span></div>
+<nav></nav><div class="row controls"><input type="search" id="query" placeholder="Search by name, school or ID…" class="grow" aria-label="Search artwork">
+<select id="race" aria-label="Race"><option value="">All races</option></select>
+<select id="status" aria-label="Status"><option value="">All statuses</option><option>Missing</option><option>Game</option><option>Upload</option><option>Generated</option><option>Has alternatives</option></select>
+<span id="count"></span></div><section id="gallery"></section></main>
+<dialog id="editor"><button class="close" aria-label="Close">×</button><small id="meta"></small><h2 id="title"></h2>
+<div class="columns"><section><div id="preview"></div><div id="caption"></div>
+<div class="row"><button id="use">Set current</button><a id="download">Download PNG</a>
+<label class="upload">Upload artwork<input type="file" id="upload" accept="image/png,image/jpeg,image/webp"></label></div>
+<p>Uploads become current in Studio only. All versions are retained.</p>
+<h3>Versions</h3><div id="versions"></div></section>
+<section><h3>Image generation</h3><form id="generate">
+<label>Prompt or edit instructions<textarea name="prompt" required maxlength="8000" rows="5"></textarea></label>
+<div class="row"><button type="button" id="save">Save prompt</button><button type="button" id="edit">Edit preview</button>
+<label class="upload">Add reference<input type="file" id="reference" accept="image/png,image/jpeg,image/webp"></label></div>
+<label>Reference or image to edit<select name="ref"></select></label>
+<div class="options"><label>Image model<select name="model"></select></label>
+<label>Resolution<select name="size"><option>1024x1024</option><option>1536x1024</option><option>1024x1536</option></select></label>
+<label>Quality<select name="quality"><option>low</option><option>medium</option><option>high</option></select></label>
+<label>Background<select name="background"><option>transparent</option><option>opaque</option></select></label>
+<label>Alternatives<select name="n"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></div>
+<p id="notice"></p><button class="primary">Generate</button></form>
+<div id="recent"></div></section></div></dialog>
+<dialog id="config"><button class="close" aria-label="Close">×</button><h2>Provider settings</h2>
+<p id="keyStatus"></p><p>The key is stored in a private file on the host. Generation sends your prompt and selected image to the selected provider and may incur charges.</p>
+<form id="credentials"><select name="provider" aria-label="Key destination"><option value="openai">OpenAI</option><option value="google">Google AI Studio</option></select><input type="password" name="key" autocomplete="off" placeholder="Provider API key" required><button class="primary">Save key</button></form>
+<button id="remove">Remove key</button></dialog>
+<dialog id="log"><button class="close" aria-label="Close">×</button><h2>Generation history</h2><p id="spend"></p><section id="entries"></section></dialog>
+<div id="message" role="status"></div><script src="/static/studio.js"></script></html>

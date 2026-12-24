@@ -29,3 +29,9 @@ Run the isolated workflow test from this directory with dependencies from requir
 ```sh
 python3 -m unittest -v test_studio.py
 ```
+
+## Google AI Studio
+
+Create a [Gemini API key](https://aistudio.google.com/apikey) for a project with image generation access. Open Settings (or Set API key), choose Google AI Studio, paste the key and save. The host stores it in a separate plaintext file at `data/google`. Choose the same provider to replace or remove the key.
+
+In a card, select Google · Gemini 3.1 Flash Image. Choose None for a new image or select a reference to edit. Confirm Generate to send the prompt and optional reference to Google. Each request asks for one opaque 1K image with automatic quality. The resolution menu selects aspect ratio. Exact pixel dimensions depend on Google. Check Google for billing. Studio excludes Gemini from OpenAI cost estimates.
