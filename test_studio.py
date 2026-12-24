@@ -85,8 +85,11 @@ class StudioTest(unittest.TestCase):
         image = app.png(Image.new('RGBA',(8,8)))
         ref = post(path,op='reference',file=(io.BytesIO(image),'b.png')).json[0]['id']
         inline = dict(mimeType='image/png',data=base64.b64encode(image).decode())
+        jpeg = io.BytesIO()
+        Image.new('RGB',(32,24)).save(jpeg,'JPEG')
+        output = dict(mimeType='image/jpeg',data=base64.b64encode(jpeg.getvalue()).decode())
         response = Mock(status_code=200)
-        response.json.return_value = dict(candidates=[dict(content=dict(parts=[dict(inlineData=inline)]))],
+        response.json.return_value = dict(candidates=[dict(content=dict(parts=[dict(inlineData=output)]))],
                                           usageMetadata=dict(totalTokenCount=20))
         with patch('app.requests.post',return_value=response) as provider:
             for reference in ['',ref,None]:
@@ -104,6 +107,18 @@ class StudioTest(unittest.TestCase):
                 job = client.get('/api',auth=auth).json['jobs'][0]
                 self.assertIn('no image' if reference is None else 'Complete',job['status'])
                 self.assertIsNone(job['cost'])
+        versions = client.get(path,auth=auth).json
+        self.assertEqual((versions[0]['kind'],versions[0]['w'],versions[0]['h']),('Generated',32,24))
+        output['data'] = 'YmFk'
+        response.json.return_value = dict(candidates=[dict(content=dict(parts=[dict(inlineData=output)]))])
+        with patch('app.requests.post',return_value=response), self.assertLogs(app.app.logger,level='ERROR'):
+            post(path,**params)
+            app.pool.submit(lambda:None).result(timeout=5)
+        failed = client.get('/api',auth=auth).json['jobs'][0]
+        backup = root/f"failed-job-{failed['id']}.json"
+        self.assertIn(backup.name, failed['status'])
+        self.assertEqual(backup.stat().st_mode & 0o777,0o600)
+        self.assertEqual(app.json.loads(backup.read_text()),response.json.return_value)
         post('/key',provider='google',key='')
         self.assertFalse(app.keys['google'].exists())
         self.assertEqual(app.key_path.read_text(),'openai-test')

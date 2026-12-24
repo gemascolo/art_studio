@@ -67,7 +67,7 @@ def png(image):
 def pixels(raw):
     try:
         with Image.open(io.BytesIO(raw), formats=['PNG', 'JPEG', 'WEBP']) as image:
-            if image.width * image.height > 16000000 or image.is_animated:
+            if image.width * image.height > 16000000 or getattr(image, 'is_animated', False):
                 raise ValueError()
             clean = ImageOps.exif_transpose(image).convert('RGBA')
             clean.info.clear()
@@ -312,6 +312,8 @@ def test_google_key():
 
 def generate(job,asset,params,ref):
     usage = {}
+    result = None
+    stage = 'preparing request'
     status = 'Failed to process result. Check provider usage before retrying.'
     try:
         google = params['model'] in google_models
@@ -351,7 +353,9 @@ def generate(job,asset,params,ref):
                       400:'Provider rejected inputs. Check prompt, model and settings.'}.get(
                           response.status_code, f'Provider error {response.status_code}')
             return
+        stage = 'reading provider response'
         result = response.json()
+        stage = 'decoding generated image'
         if google:
             usage = result.get('usageMetadata') or {}
             images = [pixels(base64.b64decode(part['inlineData']['data']))
@@ -363,14 +367,24 @@ def generate(job,asset,params,ref):
             usage = result.get('usage') or {}
             images = [pixels(base64.b64decode(item['b64_json'])) for item in result['data']]
         if images:
+            stage = 'saving generated image'
             with db() as con:
                 for img in images:
                     store(con,asset,img,'Generated',job)
             status = 'Complete'
     except requests.RequestException:
         status = 'Connection failed. Check provider usage before retrying.'
-    except Exception:
-        app.logger.error('Image job %s could not be processed', job)
+    except Exception as exc:
+        status = f'Failed while {stage} ({type(exc).__name__}). Check provider usage before retrying.'
+        if result is not None:
+            try:
+                path = data/f'failed-job-{job}.json'
+                with open(path, 'x', encoding='utf-8', opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+                    json.dump(result, file)
+                status += f' Response saved on server as {path.name}.'
+            except OSError:
+                status += ' Could not save provider response.'
+        app.logger.error('Image job %s: %s', job, status)
     finally:
         with db() as con:
             con.execute('UPDATE jobs SET status=?,cost=?,usage=? WHERE id=?',
