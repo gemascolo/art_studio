@@ -34,10 +34,12 @@ python3 -m unittest -v test_studio.py
 
 Create a [Gemini API key](https://aistudio.google.com/apikey) for a project with image generation access. Open Settings (or Set API key), choose Google AI Studio, paste the key and save. The host stores it in a separate plaintext file at `data/google`. Choose the same provider to replace or remove the key.
 
-In a card, select a Google model such as Nano Banana 2. Choose None for a new image or select a reference to edit. Confirm Generate to send the prompt and optional reference to Google. Each request asks for one opaque 1K image with automatic quality. The resolution menu selects aspect ratio. Exact pixel dimensions depend on Google. Check Google for billing. Studio excludes Gemini from OpenAI cost estimates.
+In a card, select a Google model such as Nano Banana 2. Choose None for a new image or select a reference to edit. Confirm Generate to send the prompt and optional reference to Google. Each request asks for one 1K image with automatic quality. The resolution menu selects aspect ratio. Exact pixel dimensions depend on Google. Check Google for billing. Studio excludes Gemini from OpenAI cost estimates.
 
 Select Google AI Studio in Settings and choose **Test saved Google key** to list supported Nano Banana models without generating an image. This checks the saved key, independent of any unsaved input. Model visibility does not guarantee available quota.
 
 History shows elapsed time while generating. For new Google errors it displays the provider message and quota details when available. A countdown appears when Google supplies a retry delay. To retry manually, choose Reuse settings and confirm Generate. No automatic retries are sent.
 
 The footer links to the deployed GitHub commit. Use `git archive HEAD Dockerfile REVISION app.py requirements.txt compose.yaml static` to package a release. Git expands REVISION to the full commit hash during export. An unexpanded checkout displays Local build.
+
+Creature cards suggest a right-facing pixel art sprite. Use **Pixel art prompt** to replace the editor text with the suggested prompt and select transparency. This switches older Google models to Nano Banana 3. Choose **Edit preview** to use an existing version as reference. Keep **Background** set to **transparent** and confirm Generate to create a separate version. The checkerboard is a preview aid and stays out of the downloaded PNG. Check History for a warning if the provider returns an opaque image.

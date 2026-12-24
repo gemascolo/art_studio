@@ -104,10 +104,13 @@ function updateProvider(){
   if(!google)fields.quality.querySelector('[value="auto"]')?.remove();
   if(google){
     fields.quality.value='auto';
-    fields.background.value='opaque';
     fields.n.value='1';
   }
-  for(const select of [fields.quality,fields.background,fields.n]){
+  const opaqueOnly=google && fields.model.value!=='gemini-nano-banana-3';
+  fields.background.options[0].disabled=opaqueOnly;
+  if(opaqueOnly)fields.background.value='opaque';
+  $('opaqueHint').hidden=!opaqueOnly || asset?.category!=='Creatures';
+  for(const select of [fields.quality,fields.n]){
     for(const option of select.options)option.disabled=google&&!option.selected;
   }
   for(const option of fields.size.options){
@@ -125,7 +128,12 @@ function updateProvider(){
   tick();
   form.querySelector('.primary').disabled=busy||!ready;
 }
-fields.model.onchange=updateProvider;
+fields.model.onchange=()=>{
+  if(asset?.category==='Creatures' && fields.background.options[0].disabled)fields.background.value='transparent';
+  updateProvider();
+  syncSpritePrompt();
+};
+fields.background.onchange=syncSpritePrompt;
 $('testGoogle').onclick=async()=>{
   const output=$('testResult');
   $('testGoogle').disabled=true;
@@ -181,13 +189,55 @@ async function loadVersions(mode){
   fields.ref.value=mode==='reference'?versions[0].id:ref;
   show(versions.find(v=>v.id===(mode==='current'?asset.current:preview?.id))||versions[0]);
 }
+function originalPrompt(a){
+  return [a.name,...[a.race,a.tag].filter(t=>t&&!a.name.toLowerCase().includes(t.toLowerCase())),'Hand-painted fantasy strategy artwork, upper-left lighting, no lettering.',
+    a.category==='Terrain'?'Seamless top-down terrain texture.':a.category==='Creatures'?'Full body facing right, clear silhouette.':'Isolated, centered composition.'].filter(Boolean).join(' ');
+}
+function spritePrompt(a,background){
+  const gear=[
+    [/minotaur|berserker|axe/i,'Broad axe held clear of the torso.'],
+    [/spear|skirmisher|pike/i,'Long polearm angled forward, tip fully visible.'],
+    [/crossbow/i,'Compact crossbow aimed right.'],
+    [/bowman|archer/i,'Curved bow and a small quiver.'],
+    [/sling/i,'A sling raised in one hand.'],
+    [/warrior|paladin|swordsman|lord|skeleton/i,'Short steel sword and a round shield with a plain blue face.'],
+    [/shaman|mage|wizard|priest|druid|warlock/i,'Simple robe and a tall wooden staff.'],
+  ].find(([pattern])=>pattern.test(a.name));
+  return [
+    'Draw one pixel art battle sprite of '+a.name+'.',
+    a.race && !a.name.toLowerCase().includes(a.race.toLowerCase())?'Race: '+a.race+'.':'',
+    a.tag?'Magic school: '+a.tag+'.':'',
+    gear?.[1],
+    'Full body facing right, slight three-quarter view, ready stance. Center the complete silhouette with a small clear margin on every side.',
+    'Match a tiny fantasy strategy unit readable at 32 pixels wide. Use a consistent square pixel grid, crisp stair-step edges, dark brown one-pixel outline, chunky shapes and 2–3 flat shades per material. Light from upper left. Cool steel, warm leather and small blue team accents where appropriate.',
+    'No antialiasing, gradients, painterly texture, glow, text, UI, frame, ground, base, cast shadow or sprite sheet.',
+    background==='transparent'?'Transparent PNG with true alpha around the figure and in all gaps. Never draw a checkerboard or colored backdrop.':'Plain solid background without scenery.'
+  ].filter(Boolean).join(' ');
+}
+function syncSpritePrompt(){
+  if(asset?.category==='Creatures' && ['opaque','transparent'].some(bg=>fields.prompt.value===spritePrompt(asset,bg))){
+    fields.prompt.value=spritePrompt(asset,fields.background.value);
+  }
+}
+$('sprite').onclick=()=>{
+  if(fields.background.options[0].disabled)fields.model.value='gemini-nano-banana-3';
+  fields.background.value='transparent';
+  fields.prompt.value=spritePrompt(asset,'transparent');
+  updateProvider();
+};
 async function openAsset(a){
   asset=a;
-  form.reset();updateProvider();
-  fields.ref.replaceChildren();
-  fields.prompt.value=a.prompt||[a.name,...[a.race,a.tag].filter(t=>t&&!a.name.toLowerCase().includes(t.toLowerCase())),'Hand-painted fantasy strategy artwork, upper-left lighting, no lettering.',
-    a.category==='Terrain'?'Seamless top-down terrain texture.':a.category==='Creatures'?'Full body facing right, clear silhouette.':'Isolated, centered composition.'].filter(Boolean).join(' ');
+  const creature=a.category==='Creatures';
+  form.reset();
+  if(creature && state.googleKey && !state.key)fields.model.value='gemini-nano-banana-3';
   fields.background.value=a.category==='Terrain'?'opaque':'transparent';
+  updateProvider();
+  $('sprite').hidden=!creature;
+  $('preview').classList.toggle('sprite',creature);
+  fields.ref.replaceChildren();
+  const original=originalPrompt(a);
+  fields.prompt.value=creature && (!a.prompt || a.prompt===original)?spritePrompt(a,'transparent'):a.prompt||original;
+  syncSpritePrompt();
   $('title').textContent=a.name;
   $('meta').textContent=[a.category,a.race,a.tag].filter(Boolean).join(' / ');
   log($('recent'),state.jobs.filter(j=>j.asset===a.id));

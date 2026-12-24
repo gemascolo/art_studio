@@ -248,7 +248,9 @@ def change(con,asset):
     options = dict(model=models, quality=['low','medium','high'],background=['transparent','opaque'],
                    size=['1024x1024','1536x1024','1024x1536'],n=['1','2','3','4'])
     if google:
-        options.update(quality=['auto'],background=['opaque'],n=['1'])
+        options.update(quality=['auto'],n=['1'])
+        if f['model'] != 'gemini-nano-banana-3':
+            options['background'] = ['opaque']
     if any(f[k] not in choices for k,choices in options.items()):
         abort(400)
     params = {k:f[k] for k in options}
@@ -337,6 +339,8 @@ def generate(job,asset,params,ref):
             ratio = {'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params['size']]
             args = dict(json={'contents': [{'parts': parts}], 'generationConfig': {
                 'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': ratio, 'imageSize': '1K'}}})
+            if params['model'] == 'gemini-nano-banana-3':
+                args['json']['generationConfig']['imageConfig']['background'] = params['background'].upper()
             if params['model'] == 'gemini-2.5-flash-image':
                 del args['json']['generationConfig']['imageConfig']['imageSize']
         else:
@@ -377,6 +381,8 @@ def generate(job,asset,params,ref):
                 for img in images:
                     store(con,asset,img,'Generated',job)
             status = 'Complete'
+            if params['background'] == 'transparent' and any(img.getextrema()[3][0] == 255 for img in images):
+                status = 'Saved, but the provider returned an opaque image.'
     except requests.RequestException:
         status = 'Connection failed. Check provider usage before retrying.'
     except Exception as exc:

@@ -109,6 +109,21 @@ class StudioTest(unittest.TestCase):
                 self.assertIsNone(job['cost'])
         versions = client.get(path,auth=auth).json
         self.assertEqual((versions[0]['kind'],versions[0]['w'],versions[0]['h']),('Generated',32,24))
+        sprite = Image.new('RGBA',(8,8))
+        sprite.putpixel((4,4),(80,40,10,255))
+        response.json.return_value = dict(candidates=[dict(content=dict(parts=[dict(inlineData={
+            'mimeType':'image/png','data':base64.b64encode(app.png(sprite)).decode()})]))])
+        transparent = dict(params,background='transparent')
+        self.assertEqual(post(path,**transparent).status_code,400)
+        with patch('app.requests.post',return_value=response) as provider:
+            transparent['model'] = 'gemini-nano-banana-3'
+            self.assertEqual(post(path,**transparent).status_code,200)
+            app.pool.submit(lambda:None).result(timeout=5)
+            config = provider.call_args.kwargs['json']['generationConfig']['imageConfig']
+            self.assertEqual(config['background'],'TRANSPARENT')
+            version = client.get(path,auth=auth).json[0]['id']
+            downloaded = client.get('/image/'+str(version),auth=auth).data
+            self.assertEqual(app.pixels(downloaded).tobytes(),sprite.tobytes())
         output['data'] = 'YmFk'
         response.json.return_value = dict(candidates=[dict(content=dict(parts=[dict(inlineData=output)]))])
         with patch('app.requests.post',return_value=response), self.assertLogs(app.app.logger,level='ERROR'):

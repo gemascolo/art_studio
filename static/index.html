@@ -16,7 +16,7 @@
 <h3>Versions</h3><div id="versions"></div></section>
 <section><h3>Image generation</h3><form id="generate">
 <label>Prompt or edit instructions<textarea name="prompt" required maxlength="8000" rows="5"></textarea></label>
-<div class="row"><button type="button" id="save">Save prompt</button><button type="button" id="edit">Edit preview</button>
+<div class="row"><button type="button" id="sprite" hidden>Pixel art prompt</button><button type="button" id="save">Save prompt</button><button type="button" id="edit">Edit preview</button>
 <label class="upload">Add reference<input type="file" id="reference" accept="image/png,image/jpeg,image/webp"></label></div>
 <label>Reference or image to edit<select name="ref"></select></label>
 <div class="options"><label>Image model<select name="model"></select></label>
@@ -24,7 +24,7 @@
 <label>Quality<select name="quality"><option>low</option><option>medium</option><option>high</option></select></label>
 <label>Background<select name="background"><option>transparent</option><option>opaque</option></select></label>
 <label>Alternatives<select name="n"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></div>
-<progress id="running" hidden aria-label="Generating image"></progress><p id="notice"></p><button class="primary">Generate</button></form>
+<small id="opaqueHint" hidden>For a transparent sprite, select Nano Banana 3 or OpenAI.</small><progress id="running" hidden aria-label="Generating image"></progress><p id="notice"></p><button class="primary">Generate</button></form>
 <div id="recent"></div></section></div></dialog>
 <dialog id="config"><button class="close" aria-label="Close">×</button><h2>Provider settings</h2>
 <p id="keyStatus"></p><p>The key is stored in a private file on the host. Generation sends your prompt and selected image to the selected provider and may incur charges.</p>
