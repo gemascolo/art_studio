@@ -23,11 +23,12 @@
 <label>Quality<select name="quality"><option>low</option><option>medium</option><option>high</option></select></label>
 <label>Background<select name="background"><option>transparent</option><option>opaque</option></select></label>
 <label>Alternatives<select name="n"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></div>
-<p id="notice"></p><button class="primary">Generate</button></form>
+<progress id="running" hidden aria-label="Generating image"></progress><p id="notice"></p><button class="primary">Generate</button></form>
 <div id="recent"></div></section></div></dialog>
 <dialog id="config"><button class="close" aria-label="Close">×</button><h2>Provider settings</h2>
 <p id="keyStatus"></p><p>The key is stored in a private file on the host. Generation sends your prompt and selected image to the selected provider and may incur charges.</p>
 <form id="credentials"><select name="provider" aria-label="Key destination"><option value="openai">OpenAI</option><option value="google">Google AI Studio</option></select><input type="password" name="key" autocomplete="off" placeholder="Provider API key" required><button class="primary">Save key</button></form>
-<button id="remove">Remove key</button></dialog>
+<button id="testGoogle" hidden>Test saved Google key</button>
+<p id="testResult" role="status"></p><button id="remove">Remove key</button></dialog>
 <dialog id="log"><button class="close" aria-label="Close">×</button><h2>Generation history</h2><p id="spend"></p><section id="entries"></section></dialog>
 <div id="message" role="status"></div><script src="/static/studio.js"></script></html>

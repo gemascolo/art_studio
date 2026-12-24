@@ -108,3 +108,33 @@ class StudioTest(unittest.TestCase):
         self.assertFalse(app.keys['google'].exists())
         self.assertEqual(app.key_path.read_text(),'openai-test')
         post('/key',key='')
+
+    def test_google_diagnostics(self):
+        client = app.app.test_client()
+        auth = ('admin','secret')
+        def post(path, **data):
+            return client.post(path, auth=auth, headers={'X-Studio':'1'}, data=data)
+        post('/key',provider='google',key='private-example')
+        self.addCleanup(app.keys['google'].unlink, missing_ok=True)
+        response = Mock(status_code=200,headers={})
+        response.json.return_value = {'models': [
+            {'name':'models/'+m,'supportedGenerationMethods':['generateContent']}
+            for m in app.google_models]}
+        with patch('app.requests.get',return_value=response):
+            self.assertEqual(len(post('/key/google/test').json['models']),6)
+        response.status_code = 429
+        response.json.return_value = {'error':{'message':'Quota exceeded private-example',
+            'details':[{'violations':[{'quotaId':'RequestsPerDay','quotaValue':0}]},
+                       {'retryDelay':'12.4s'}]}}
+        with patch('app.requests.post',return_value=response) as provider:
+            for model in app.google_models:
+                r = post('/asset/Heroes-b',op='generate',model=model,prompt='Forest',
+                         size='1024x1024',quality='auto',background='opaque',n=1)
+                self.assertEqual(r.status_code,200)
+                app.pool.submit(lambda:None).result(timeout=5)
+                self.assertTrue(provider.call_args.args[0].endswith(model+':generateContent'))
+                job = client.get('/api',auth=auth).json['jobs'][0]
+                self.assertIn('RequestsPerDay',job['status'])
+                self.assertNotIn('private-example',str(job))
+                self.assertIn('retryAt',job['usage'])
+        self.assertEqual(provider.call_count,6)

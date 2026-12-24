@@ -3,6 +3,8 @@ import hashlib
 import hmac
 import io
 import json
+import math
+import time
 import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -27,7 +29,16 @@ alternate_key = data/'alternate'
 pool = ThreadPoolExecutor(max_workers=1)
 models = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']
 google_model = 'gemini-3.1-flash-image'
-models.append(google_model)
+google_models = {
+    google_model: 'Nano Banana 2 (Gemini 3.1 Flash Image)',
+    'gemini-nano-banana-3': 'Nano Banana 3',
+    'gemini-nano-banana-2.1': 'Nano Banana 2.1',
+    'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite',
+    'gemini-3-pro-image': 'Nano Banana Pro',
+    'gemini-2.5-flash-image': 'Nano Banana (Gemini 2.5)',
+}
+google_url = 'https://generativelanguage.googleapis.com/v1beta/models'
+models.extend(google_models)
 keys = {'openai': key_path, 'google': data/'google'}
 if alternate:
     keys['alternate'] = alternate_key
@@ -161,7 +172,7 @@ def overview():
             FROM assets a LEFT JOIN versions v ON v.id=a.current ORDER BY a.rowid''')
         jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
         return jsonify(assets=assets,jobs=jobs,key=key_path.exists(),models=models,
-                       googleModel=google_model,googleKey=keys["google"].exists(),
+                       googleModels=google_models,serverTime=time.time(),googleKey=keys["google"].exists(),
                        alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
 
 
@@ -225,7 +236,7 @@ def change(con,asset):
         return
     if op != 'generate':
         abort(400)
-    google = f['model'] == google_model
+    google = f['model'] in google_models
     provider = 'google' if google else 'alternate' if alternate and f['model']==alternate_model else 'openai'
     if not keys[provider].exists():
         abort(409,'Add a provider key in Settings.')
@@ -255,11 +266,55 @@ def estimate(usage):
     return (parts['text_tokens']*5 + parts.get('image_tokens',0)*8 + usage['output_tokens']*30)/1e6
 
 
+def google_error(response, secret):
+    status = f'Google HTTP {response.status_code}'
+    info = {}
+    try:
+        error = response.json().get('error', {})
+        details = error.get('details') or []
+        messages = [error.get('status'), error.get('message')]
+        for detail in details:
+            messages.append(detail.get('reason'))
+            for violation in detail.get('violations', []):
+                messages.extend(violation.get(k) for k in ('quotaId','quotaMetric','quotaValue'))
+        status += ' · ' + ' · '.join(str(m) for m in messages if m is not None)
+    except (ValueError, AttributeError, TypeError):
+        details = []
+    delays = [response.headers.get('Retry-After')]
+    delays.extend(d.get('retryDelay') for d in details if isinstance(d, dict))
+    for delay in delays:
+        try:
+            seconds = math.ceil(float(str(delay).removesuffix('s')))
+            if 0 < seconds <= 604800:
+                info['retryAt'] = time.time() + seconds
+                break
+        except (ValueError, OverflowError):
+            continue
+    return status.replace(secret, '[redacted]')[:1200], info
+
+
+@app.post('/key/google/test')
+def test_google_key():
+    if not keys['google'].exists():
+        abort(409, 'Save a Google key first.')
+    secret = keys['google'].read_text()
+    try:
+        response = requests.get(google_url, params={'pageSize':1000},
+                                headers={'x-goog-api-key':secret}, timeout=(5,15), allow_redirects=False)
+        if response.status_code != 200:
+            abort(502, google_error(response, secret)[0])
+        available = [m['name'].removeprefix('models/') for m in response.json()['models']
+                     if 'generateContent' in m.get('supportedGenerationMethods', [])]
+        return jsonify(models=[label for model,label in google_models.items() if model in available])
+    except (requests.RequestException, ValueError, KeyError):
+        abort(502, 'Unable to read the Google model list.')
+
+
 def generate(job,asset,params,ref):
     usage = {}
     status = 'Failed to process result. Check provider usage before retrying.'
     try:
-        google = params['model'] == google_model
+        google = params['model'] in google_models
         custom = alternate and params['model']==alternate_model
         raw = None
         if ref:
@@ -267,7 +322,7 @@ def generate(job,asset,params,ref):
                 raw = con.execute('SELECT raw FROM versions WHERE id=?',(ref,)).fetchone()[0]
         if google:
             headers = {'x-goog-api-key': keys['google'].read_text()}
-            url = f'https://generativelanguage.googleapis.com/v1beta/models/{google_model}:generateContent'
+            url = f"{google_url}/{params['model']}:generateContent"
             parts = [{'text': params['prompt']}]
             if raw:
                 parts.append({'inlineData': {'mimeType': 'image/png',
@@ -275,6 +330,8 @@ def generate(job,asset,params,ref):
             ratio = {'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params['size']]
             args = dict(json={'contents': [{'parts': parts}], 'generationConfig': {
                 'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': ratio, 'imageSize': '1K'}}})
+            if params['model'] == 'gemini-2.5-flash-image':
+                del args['json']['generationConfig']['imageConfig']['imageSize']
         else:
             secret = alternate_key if custom else key_path
             headers = {'Authorization':'Bearer '+secret.read_text()}
@@ -287,6 +344,9 @@ def generate(job,asset,params,ref):
                 url += 'generations'
         response = requests.post(url,headers=headers,timeout=(10,300),allow_redirects=False,**args)
         if response.status_code != 200:
+            if google:
+                status, usage = google_error(response, headers['x-goog-api-key'])
+                return
             status = {401:'Invalid key',403:'Model access denied',429:'Check quota or rate limit',
                       400:'Provider rejected inputs. Check prompt, model and settings.'}.get(
                           response.status_code, f'Provider error {response.status_code}')

@@ -47,11 +47,36 @@ function render(){
   }));
   if(!list.length)$('gallery').append(node('p','No matches. Try clearing a filter.'));
 }
+const isGoogle=model=>Object.hasOwn(state.googleModels,model);
+let clockOffset=0;
+function tick(){
+  const now=Date.now()/1000+clockOffset;
+  for(const el of document.querySelectorAll('[data-start]')){
+    el.textContent=' · '+Math.max(0,Math.floor(now-Number(el.dataset.start)))+'s elapsed';
+  }
+  for(const el of document.querySelectorAll('[data-retry]')){
+    const left=Math.ceil(Number(el.dataset.retry)-now);
+    el.textContent=left>0?'Retry in '+left+'s':'Suggested wait has ended. Reuse settings to retry.';
+  }
+}
+setInterval(tick,1000);
+function elapsed(job){
+  const span=node('span');
+  span.dataset.start=Date.parse(job.created.replace(' ','T')+'Z')/1000;
+  return span;
+}
 function log(container,jobs){
   container.replaceChildren();
   for(const job of jobs){
     const params=JSON.parse(job.params), entry=node('article'), target=state.assets.find(a=>a.id===job.asset);
     const title=node('b',target.name+' · '+job.status);
+    if(job.status==='Running')title.append(elapsed(job));
+    const retry=JSON.parse(job.usage||'{}')?.retryAt;
+    if(retry){
+      const countdown=node('p');
+      countdown.dataset.retry=retry;
+      title.append(countdown);
+    }
     const reuse=node('button','Reuse settings');
     reuse.onclick=async()=>{
       $('log').close();
@@ -60,19 +85,20 @@ function log(container,jobs){
       for(const k of ['prompt','model','n','quality','background','size'])fields[k].value=params[k];
       fields.ref.value=job.ref||'';updateProvider();
     };
-    entry.append(title,node('p',job.created+' UTC · '+params.model+' · '+params.n+' × '+(params.model===state.googleModel?({'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params.size]+' · 1K'):params.size)+' · '+params.quality+' · '+params.background+(job.ref?' · reference #'+job.ref:'')+(job.cost==null?'':' · ~$'+job.cost.toFixed(4))),node('p',params.prompt),reuse);
+    entry.append(title,node('p',job.created+' UTC · '+params.model+' · '+params.n+' × '+(isGoogle(params.model)?({'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params.size]+' · 1K'):params.size)+' · '+params.quality+' · '+params.background+(job.ref?' · reference #'+job.ref:'')+(job.cost==null?'':' · ~$'+job.cost.toFixed(4))),node('p',params.prompt),reuse);
     container.append(entry);
   }
+  tick();
   if(!jobs.length)container.append(node('p','No generations yet.'));
 }
 function providerName(){
-  if(fields.model.value===state.googleModel)return 'Google AI Studio';
+  if(isGoogle(fields.model.value))return 'Google AI Studio';
   return state.alternate && fields.model.value===state.alternateModel?state.alternate:'OpenAI';
 }
 function updateProvider(){
   const provider=$('credentials').elements.provider.value;
   const configured=provider==='google'?state.googleKey:provider==='alternate'?state.alternateKey:state.key;
-  const google=fields.model.value===state.googleModel;
+  const google=isGoogle(fields.model.value);
   if(google && !fields.quality.querySelector('[value="auto"]'))fields.quality.add(new Option('auto','auto'));
   if(!google && fields.quality.value==='auto')fields.quality.value='low';
   if(!google)fields.quality.querySelector('[value="auto"]')?.remove();
@@ -88,17 +114,32 @@ function updateProvider(){
     option.label=google?['1:1 · 1K','3:2 · 1K','2:3 · 1K'][option.index]:option.value;
   }
   $('keyStatus').textContent=configured?'Key saved. Enter another key to replace it.':'No key configured.';
+  $('testGoogle').hidden=provider!=='google'||!configured;
   $('remove').hidden=!configured;
   $('settings').textContent=state.key||state.googleKey||state.alternateKey?'Settings':'Set API key';
   const ready=google?state.googleKey:providerName()==='OpenAI'?state.key:state.alternateKey;
   const busy=state.jobs.some(j=>j.status==='Running');
   $('notice').textContent=!ready?'Add a key for '+providerName()+' in provider settings.':busy?'Generation running. You can continue browsing.':'Uses your paid account at '+providerName()+'. Results appear in Versions.';
+  $('running').hidden=!busy;
+  if(busy)$('notice').append(elapsed(state.jobs.find(j=>j.status==='Running')));
+  tick();
   form.querySelector('.primary').disabled=busy||!ready;
 }
 fields.model.onchange=updateProvider;
-$('credentials').elements.provider.onchange=()=>{$('credentials').elements.key.value='';updateProvider()};
+$('testGoogle').onclick=async()=>{
+  const output=$('testResult');
+  $('testGoogle').disabled=true;
+  output.textContent='Checking saved key…';
+  try{
+    const result=await api('/key/google/test',new FormData());
+    output.textContent='Key accepted. Models listed by Google: '+(result.models.join(', ')||'none')+'. This check does not verify billing or quota.';
+  }catch(error){output.textContent=error.message}
+  finally{$('testGoogle').disabled=false}
+};
+$('credentials').elements.provider.onchange=()=>{$('testResult').textContent='';$('credentials').elements.key.value='';updateProvider()};
 async function refresh(){
   state=await api('/api');
+  clockOffset=state.serverTime-Date.now()/1000;
   const n=state.assets.filter(a=>!a.current).length;
   $('summary').textContent=state.assets.length+' assets  ·  '+(state.assets.length-n)+' illustrated  ·  '+n+' missing';
   updateProvider();
@@ -175,18 +216,18 @@ form.onsubmit=async e=>{
   if(confirm('Send prompt'+(fields.ref.value?' and image #'+fields.ref.value:'')+' to '+providerName()+' for '+fields.n.value+' paid image(s)?'))await mutate('generate');
 };
 $('history').onclick=()=>$('log').showModal();
-$('settings').onclick=()=>$('config').showModal();
+$('settings').onclick=()=>{$('testResult').textContent='';$('config').showModal()};
 $('credentials').onsubmit=async e=>{
   e.preventDefault();await api('/key',new FormData(e.target));e.target.reset();await refresh();$('config').close();
 };
-$('remove').onclick=async()=>{if(confirm('Remove the stored API key?')){const body=new FormData();body.set('provider',$('credentials').elements.provider.value);await api('/key',body);await refresh()}};
+$('remove').onclick=async()=>{if(confirm('Remove the stored API key?')){const body=new FormData();body.set('provider',$('credentials').elements.provider.value);await api('/key',body);$('testResult').textContent='';await refresh()}};
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close());
 for(const id of ['query','race','status'])$(id).oninput=render;
 async function boot(){
   await refresh();
   for(const race of [...new Set(state.assets.map(a=>a.race).filter(Boolean))].sort())$('race').add(new Option(race,race));
   if(state.alternate)$('credentials').elements.provider.add(new Option(state.alternate,'alternate'));
-  for(const model of state.models)fields.model.add(new Option(model===state.googleModel?"Google · Gemini 3.1 Flash Image":model===state.alternateModel?model:'OpenAI · '+model.split('-').pop(),model));
+  for(const model of state.models)fields.model.add(new Option(isGoogle(model)?'Google · '+state.googleModels[model]:model===state.alternateModel?model:'OpenAI · '+model.split('-').pop(),model));
   for(const name of ['All',...new Set(state.assets.map(a=>a.category))]){
     const b=node('button',name,name===category?'active':'');
     b.onclick=()=>{document.querySelector('nav .active').classList.remove('active');b.classList.add('active');category=name;render()};
