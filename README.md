@@ -43,3 +43,19 @@ History shows elapsed time while generating. For new Google errors it displays t
 The footer links to the deployed GitHub commit. Use `git archive HEAD Dockerfile REVISION app.py requirements.txt compose.yaml static` to package a release. Git expands REVISION to the full commit hash during export. An unexpanded checkout displays Local build.
 
 Creature cards suggest a right-facing pixel art sprite. Use **Pixel art prompt** to replace the editor text with the suggested prompt and select transparency. This switches older Google models to Nano Banana 3. Choose **Edit preview** to use an existing version as reference. Keep **Background** set to **transparent** and confirm Generate to create a separate version. The checkerboard is a preview aid and stays out of the downloaded PNG. Check History for a warning if the provider returns an opaque image.
+
+## Export to Game
+
+1. Choose **Set current** on the version you want for each asset. Uploads become current immediately. Generated alternatives require selection.
+2. Open **Export to Game**, review the names and version numbers, then choose **Download ZIP**. The download reflects current selections at download time. Original game files, references, prompts, credentials and unselected versions are excluded.
+3. In the Art Studio repository, run the following with Python 3.10 or later. Adjust the paths if your game or download is elsewhere.
+
+```sh
+python3 import_art.py ~/Downloads/master-of-battles-art.zip ../masterofbattles
+```
+
+The importer checks SHA-256 digests, skips identical PNGs and refuses to overwrite locally modified images. It writes to `scripts/studio_art/<category>/<asset-id>.png` and records the latest export in `scripts/studio_art/manifest.json`. Files missing from a later export remain in place. To restore a previous version, select it in Studio and repeat the export. To restore a procedural figure, remove the corresponding imported PNG from the game.
+
+The battle renderer uses creature and hero PNGs with a procedural fallback. For a separate game checkout without this integration, apply the included patch once from the studio repository with `git -C ../masterofbattles apply "$PWD/godot-battle-art.patch"`. Other categories are packaged for review without replacing map textures, terrain atlases or building art.
+
+Open the game in Godot to import textures. Review and commit the game changes separately. The existing `tools/build_web.sh` includes the scripts directory. Rebuild and publish the game to update the live web version. Exporting from Studio does not publish the game.

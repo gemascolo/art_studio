@@ -32,3 +32,9 @@ article{border-top:1px solid #cad4ce;padding:14px 0;overflow-wrap:anywhere;font-
 footer{border-top:1px solid #d2d8d1;padding:18px 5%;text-align:center;color:#506764;font-size:13px}footer a{background:none;border:0;padding:0;font-family:monospace;text-decoration:underline;text-underline-offset:3px}
 #preview.sprite{background:repeating-conic-gradient(#d5dcd7 0 25%,#f4f6f2 0 50%) 0 0/20px 20px}
 #preview.sprite img{image-rendering:pixelated}
+#packageList{max-height:38vh;overflow:auto}
+#packageList .row{border-bottom:1px solid #d2d8d1;padding:6px 0}
+#packageList img{width:44px;height:44px;object-fit:contain}
+#packageList span{margin-left:auto;font-size:13px}
+#package code{overflow-wrap:anywhere}
+#zip:not([hidden]){display:inline-block}

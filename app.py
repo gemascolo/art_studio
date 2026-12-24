@@ -8,13 +8,16 @@ import time
 import os
 import re
 import sqlite3
+import tempfile
+import zipfile
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
 
 import requests
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, jsonify, request, send_file
 from PIL import Image, ImageOps
 from werkzeug.exceptions import HTTPException
 
@@ -179,6 +182,44 @@ def overview():
         return jsonify(revision=revision,assets=assets,jobs=jobs,key=key_path.exists(),models=models,
                        googleModels=google_models,serverTime=time.time(),googleKey=keys["google"].exists(),
                        alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
+
+
+@app.get('/export.zip')
+def export_game():
+    # A single SELECT keeps the PNGs and manifest in the same SQLite snapshot.
+    archive = tempfile.SpooledTemporaryFile(max_size=4 * 1024**2)
+    entries = []
+    try:
+        with db() as con, zipfile.ZipFile(archive, 'w') as bundle:
+            for row in con.execute("""
+                SELECT a.id,a.category,v.id AS version,v.kind,v.digest,v.w,v.h,v.raw,
+                       json_extract(j.params,'$.model') AS model
+                FROM assets a JOIN versions v ON v.id=a.current AND v.asset=a.id
+                LEFT JOIN jobs j ON j.id=v.job
+                WHERE v.kind IN ('Upload','Generated') ORDER BY a.id
+            """):
+                category = row['category']
+                slug = row['id'].removeprefix(category+'-')
+                if not re.fullmatch('[A-Za-z]+',category) or not re.fullmatch('[A-Za-z0-9_-]+',slug):
+                    abort(409, 'Invalid asset ID in selection.')
+                path = f'scripts/studio_art/{category.lower()}/{slug}.png'
+                if hashlib.sha256(row['raw']).hexdigest() != row['digest']:
+                    abort(409, 'Image checksum mismatch for '+row['id'])
+                bundle.writestr(path, row['raw'])
+                entries.append(dict(id=row['id'], version=row['version'], kind=row['kind'],
+                                    model=row['model'], width=row['w'], height=row['h'],
+                                    sha256=row['digest'], path=path))
+            if not entries:
+                abort(409, 'Set a generated or uploaded version as current first.')
+            manifest = dict(schema=1, revision=revision, exported=datetime.now(timezone.utc).isoformat(),
+                            assets=entries)
+            bundle.writestr('scripts/studio_art/manifest.json', json.dumps(manifest,indent=2))
+        archive.seek(0)
+        return send_file(archive, mimetype='application/zip', as_attachment=True,
+                         download_name='master-of-battles-art.zip', conditional=False)
+    except Exception:
+        archive.close()
+        raise
 
 
 @app.get('/image/<int:version>')

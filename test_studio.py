@@ -168,3 +168,44 @@ class StudioTest(unittest.TestCase):
                 self.assertNotIn('private-example',str(job))
                 self.assertIn('retryAt',job['usage'])
         self.assertEqual(provider.call_count,6)
+
+    def test_export_game(self):
+        import json
+        import zipfile
+        from import_art import install
+        client = app.app.test_client()
+        auth = ('admin','secret')
+        self.assertEqual(client.get('/export.zip').status_code,401)
+        with tempfile.TemporaryDirectory() as directory, patch.object(app,'data',Path(directory)):
+            app.setup()
+            self.assertEqual(client.get('/export.zip',auth=auth).status_code,409)
+            image = Image.new('RGBA',(8,8),(200,5,50,180))
+            with app.db() as con:
+                job = con.execute("INSERT INTO jobs(asset,status,params) VALUES(?,?,?)",
+                                  ('Heroes-a','Complete','{"model":"sample","prompt":"private"}')).lastrowid
+                v = app.store(con,'Heroes-a',image,'Generated',job)
+                app.store(con,'Heroes-a',image,'Reference')
+                app.store(con,'Heroes-a',image,'Generated',job)
+                con.execute('UPDATE assets SET current=? WHERE id=?',(v,'Heroes-a'))
+                game = app.store(con,'Heroes-b',image,'Game')
+                con.execute('UPDATE assets SET current=? WHERE id=?',(game,'Heroes-b'))
+            response = client.get('/export.zip',auth=auth)
+            self.assertEqual(response.status_code,200)
+            archive = io.BytesIO(response.data)
+            response.close()
+            with zipfile.ZipFile(archive) as z:
+                self.assertEqual(len(z.namelist()),2)
+                info = json.loads(z.read('scripts/studio_art/manifest.json'))
+                self.assertNotIn('private',str(info))
+                self.assertEqual(info['assets'][0]['version'],v)
+                self.assertEqual(info['assets'][0]['model'],'sample')
+            project = Path(directory)
+            (project/'project.godot').touch()
+            self.assertEqual(install(archive,project),1)
+            self.assertEqual(install(archive,project),0)
+            sprite = project/'scripts/studio_art/heroes/a.png'
+            self.assertEqual(sprite.read_bytes(),app.png(image))
+            sprite.write_bytes(b'local edit')
+            with self.assertRaisesRegex(ValueError,'Local edits'):
+                install(archive,project)
+            self.assertEqual(sprite.read_bytes(),b'local edit')

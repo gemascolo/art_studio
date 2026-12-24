@@ -265,6 +265,18 @@ form.onsubmit=async e=>{
   e.preventDefault();
   if(confirm('Send prompt'+(fields.ref.value?' and image #'+fields.ref.value:'')+' to '+providerName()+' for '+fields.n.value+' paid image(s)?'))await mutate('generate');
 };
+$('export').onclick=async()=>{
+  await refresh();
+  const items=state.assets.filter(a=>['Generated','Upload'].includes(a.status));
+  $('packageCount').textContent=items.length?items.length+' current PNGs and a version manifest.':'Choose Set current on a generated version or upload artwork first.';
+  $('zip').hidden=!items.length;
+  $('packageList').replaceChildren(...items.map(a=>{
+    const item=node('div',null,'row');
+    item.append(art(a.current),node('b',a.name),node('span',a.category+' · #'+a.current));
+    return item;
+  }));
+  $('package').showModal();
+};
 $('history').onclick=()=>$('log').showModal();
 $('settings').onclick=()=>{$('testResult').textContent='';$('config').showModal()};
 $('credentials').onsubmit=async e=>{

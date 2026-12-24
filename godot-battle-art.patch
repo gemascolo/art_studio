@@ -1,0 +1,37 @@
+--- a/scripts/battle/unit_figure.gd
++++ b/scripts/battle/unit_figure.gd
+@@ -17,6 +17,7 @@
+ const LEATHER := Color(0.30, 0.20, 0.12)
+ const BONE := Color(0.92, 0.88, 0.76)
+ 
++var studio_sprite: Texture2D
+ var template: UnitTemplate = null
+ var team: Color = Color(0.2, 0.42, 0.88)
+ var trim: Color = Color(0.08, 0.17, 0.42)
+@@ -54,6 +55,11 @@
+ 	var bob := sin(_t * 2.2 + _phase) * 0.8
+ 	if _hovers():
+ 		bob = bob * 2.0 - 5.0
++	if studio_sprite:
++		var size := studio_sprite.get_size()
++		size *= minf(48.0 / size.x, template.height() / size.y)
++		draw_texture_rect(studio_sprite, Rect2(Vector2(-size.x * 0.5, 2.0 + bob - size.y), size), false)
++		return
+ 	var s := template.scale
+ 	var feet := Vector2(0, 2 + bob)
+ 	match template.body:
+--- a/scripts/battle/unit_sprite.gd
++++ b/scripts/battle/unit_sprite.gd
+@@ -59,6 +59,12 @@
+ 
+ 	if _figure and unit_instance and _figure.template == null:
+ 		var template := UnitTemplate.for_card(unit_instance.definition)
++		var card := unit_instance.definition
++		var group := "heroes" if card is HeroDefinition else "creatures"
++		var path := "res://scripts/studio_art/%s/%s.png" % [group, card.id]
++		if ResourceLoader.exists(path, "Texture2D"):
++			_figure.studio_sprite = load(path) as Texture2D
++			_figure.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+ 		_figure.setup(template, side_color)
+ 		_figure.scale.x = -1.0 if facing_left else 1.0
+ 		## HP bar sits just above the figure's head, whatever its size.
