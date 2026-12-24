@@ -10,4 +10,9 @@ for folder in cities terrain locations ores; do
   cp -r "scripts/world/Tilesets/$folder/." "$dir/$folder/"
 done
 tar -C "$dir" --exclude=.local --exclude=.config --exclude=.cache --exclude='*.import' --exclude='*.jpg' -czf - . | "${host[@]}" 'cd masterofbattles/studio && mkdir -p catalog && tar xzf - -C catalog'
-tar -C tools/art_studio -czf - app.py Dockerfile requirements.txt compose.yaml static | "${host[@]}" 'cd masterofbattles/studio/src && tar xzf - && docker compose -p mobstudio up -d --build --force-recreate'
+studio=tools/art_studio
+cp "$studio/REVISION" "$dir/REVISION"
+if [[ -z $(git -C "$studio" status --porcelain -- .) ]] && git -C "$studio" remote get-url origin | grep -Eq 'github.com[:/]gemascolo/art_studio(\.git)?$'; then
+  git -C "$studio" rev-parse HEAD > "$dir/REVISION"
+fi
+tar -czf - -C "$dir" REVISION -C "$PWD/$studio" app.py Dockerfile requirements.txt compose.yaml static | "${host[@]}" 'cd masterofbattles/studio/src && tar xzf - && docker compose -p mobstudio up -d --build --force-recreate'

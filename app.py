@@ -6,10 +6,12 @@ import json
 import math
 import time
 import os
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+
 
 import requests
 from flask import Flask, abort, jsonify, request
@@ -17,6 +19,9 @@ from PIL import Image, ImageOps
 from werkzeug.exceptions import HTTPException
 
 app = Flask(__name__)
+revision = Path(__file__).with_name('REVISION').read_text().strip()
+if not re.fullmatch(r'[0-9a-f]{40}', revision):
+    revision = None
 app.config['MAX_CONTENT_LENGTH'] = 13 * 1024**2
 data = Path(os.getenv('STUDIO_DATA', '/data'))
 source = Path(os.getenv('STUDIO_SOURCE', '/catalog'))
@@ -171,7 +176,7 @@ def overview():
             (SELECT count(*) FROM versions WHERE asset=a.id AND kind!='Reference') total
             FROM assets a LEFT JOIN versions v ON v.id=a.current ORDER BY a.rowid''')
         jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
-        return jsonify(assets=assets,jobs=jobs,key=key_path.exists(),models=models,
+        return jsonify(revision=revision,assets=assets,jobs=jobs,key=key_path.exists(),models=models,
                        googleModels=google_models,serverTime=time.time(),googleKey=keys["google"].exists(),
                        alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
 

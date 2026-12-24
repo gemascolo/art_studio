@@ -225,6 +225,14 @@ document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close(
 for(const id of ['query','race','status'])$(id).oninput=render;
 async function boot(){
   await refresh();
+  if(state.revision){
+    const link=node('a','Commit '+state.revision.slice(0,7));
+    link.href='https://github.com/gemascolo/art_studio/commit/'+state.revision;
+    link.title=state.revision;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    $('revision').replaceChildren(link);
+  }
   for(const race of [...new Set(state.assets.map(a=>a.race).filter(Boolean))].sort())$('race').add(new Option(race,race));
   if(state.alternate)$('credentials').elements.provider.add(new Option(state.alternate,'alternate'));
   for(const model of state.models)fields.model.add(new Option(isGoogle(model)?'Google · '+state.googleModels[model]:model===state.alternateModel?model:'OpenAI · '+model.split('-').pop(),model));

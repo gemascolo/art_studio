@@ -39,3 +39,5 @@ In a card, select a Google model such as Nano Banana 2. Choose None for a new im
 Select Google AI Studio in Settings and choose **Test saved Google key** to list supported Nano Banana models without generating an image. This checks the saved key, independent of any unsaved input. Model visibility does not guarantee available quota.
 
 History shows elapsed time while generating. For new Google errors it displays the provider message and quota details when available. A countdown appears when Google supplies a retry delay. To retry manually, choose Reuse settings and confirm Generate. No automatic retries are sent.
+
+The footer links to the deployed GitHub commit. Use `git archive HEAD Dockerfile REVISION app.py requirements.txt compose.yaml static` to package a release. Git expands REVISION to the full commit hash during export. An unexpanded checkout displays Local build.
