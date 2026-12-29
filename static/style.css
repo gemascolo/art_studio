@@ -49,3 +49,6 @@ footer{border-top:1px solid #d2d8d1;padding:18px 5%;text-align:center;color:#506
 #catalogReview,#changeList{max-height:44vh;overflow:auto;overflow-wrap:anywhere;margin:18px 0}
 #deleteResource{color:#972b21}
 #editor>.row{margin-bottom:14px}
+#project{width:auto;max-width:min(300px,72vw);background:#193e3a;color:white;border-color:#51706b;margin:0;font:20px Georgia,serif}
+#newProject{border-color:#51706b}
+#projectDialog p{color:#506764}

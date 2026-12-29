@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 import requests
-from flask import Flask, abort, jsonify, request, send_file
+from flask import Flask, abort, g, has_request_context, jsonify, request, send_file
 from PIL import Image, ImageOps
 from werkzeug.exceptions import HTTPException
 
@@ -30,10 +30,8 @@ data = Path(os.getenv('STUDIO_DATA', '/data'))
 source = Path(os.getenv('STUDIO_SOURCE', '/catalog'))
 password = (data/'password').read_text().strip()
 assert password
-key_path = data/'openai'
 alternate = os.getenv('STUDIO_IMAGE_ENDPOINT','').rstrip('/')
 alternate_model = os.getenv('STUDIO_IMAGE_MODEL','')
-alternate_key = data/'alternate'
 pool = ThreadPoolExecutor(max_workers=1)
 models = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']
 google_model = 'gemini-3.1-flash-image'
@@ -47,17 +45,19 @@ google_models = {
 }
 google_url = 'https://generativelanguage.googleapis.com/v1beta/models'
 models.extend(google_models)
-keys = {'openai': key_path, 'google': data/'google'}
+providers = {'openai','google'}
 if alternate:
-    keys['alternate'] = alternate_key
+    providers.add('alternate')
     if not alternate.startswith('https://') or not alternate_model or alternate_model in models:
         raise ValueError('Provide a separate HTTPS Images API and distinct model name')
     models.append(alternate_model)
 
 
 @contextmanager
-def db():
-    con = sqlite3.connect(data/'studio.db', timeout=15)
+def db(folder=None):
+    if folder is None:
+        folder = g.folder if has_request_context() else data
+    con = sqlite3.connect(folder/'studio.db', timeout=15)
     con.row_factory = sqlite3.Row
     try:
         with con:
@@ -186,6 +186,8 @@ def reconcile(con, snapshot):
 
 @app.post('/catalog')
 def sync_catalog():
+    if g.project['id'] != default_id:
+        abort(409,'This catalog belongs to Master of Battles.')
     snapshot = request.get_json()
     if not isinstance(snapshot,list) or any(not any(isinstance(r,list) and r and r[0]==g for r in snapshot) for g in managed):
         abort(400,'Incomplete catalog. Include creatures, heroes and buildings.')
@@ -216,7 +218,7 @@ def resources():
                 abort(400,'Provide a name and keep each field within 120 characters.')
         if op=='create':
             group,slug = f['category'],f['slug'].strip()
-            if group not in groups or not re.fullmatch('[a-z0-9_-]{1,96}',slug):
+            if group not in g.project["groups"] or not re.fullmatch('[a-z0-9_-]{1,96}',slug):
                 abort(400,'Choose a category and a lowercase ID using letters, numbers, hyphens or underscores.')
             key = group+'-'+slug
             if con.execute('SELECT 1 FROM assets WHERE id=? COLLATE NOCASE',(key,)).fetchone():
@@ -245,8 +247,8 @@ def resources():
         return jsonify(id=key)
 
 
-def setup():
-    with db() as con:
+def setup(folder=None):
+    with db(folder or data) as con:
         con.executescript('''
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, category,name,race,tag,current INTEGER,prompt TEXT DEFAULT '');
@@ -260,6 +262,8 @@ def setup():
         for col,default in [('archived',"''"),('origin',"'Godot'"),('definition',"''"),('absent','0')]:
             if col not in columns:
                 con.execute(f'ALTER TABLE assets ADD COLUMN {col} DEFAULT {default}')
+        if folder is not None:
+            return
         raw = (source/'catalog.json').read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         if not con.execute("SELECT 1 FROM settings WHERE key='catalog' AND value=?",(digest,)).fetchone():
@@ -282,7 +286,45 @@ def setup():
                       (current IS NULL OR current IN (SELECT id FROM versions WHERE kind='Game'))""",(version,asset))
 
 
+default_id = 'master-of-battles'
+
+
+def projects():
+    entries = {default_id:dict(id=default_id,name='Master of Battles',groups=groups,style='')}
+    for file in sorted((data/'projects').glob('*/project.json')):
+        entries[file.parent.name] = json.loads(file.read_text())
+    return entries
+
+
 setup()
+for project_id in projects():
+    if project_id != default_id:
+        setup(data/'projects'/project_id)
+
+
+@app.post('/projects')
+def create_project():
+    name = request.form.get('name','').strip()
+    slug = request.form.get('slug','').strip()
+    style = request.form.get('style','').strip()
+    categories = [x.strip() for x in request.form.get('categories','').split(',')]
+    if not name or len(name)>80 or len(style)>1000 or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,63}',slug):
+        abort(400,'Provide a project name and a valid lowercase project ID.')
+    if len(categories)>30 or any(not re.fullmatch('[A-Za-z]{1,32}',x) for x in categories) or len(set(x.lower() for x in categories))!=len(categories):
+        abort(400,'Use up to 30 unique category names with letters only, separated by commas.')
+    if slug in projects():
+        abort(409,'Project ID already exists.')
+    folder = data/'projects'/slug
+    try:
+        folder.mkdir(mode=0o700,parents=True)
+    except FileExistsError:
+        abort(409,'Project ID already exists.')
+    setup(folder)
+    project = dict(id=slug,name=name,style=style,groups=categories)
+    tmp = folder/'project.tmp'
+    tmp.write_text(json.dumps(project))
+    tmp.replace(folder/'project.json')
+    return jsonify(project),201
 
 
 @app.before_request
@@ -293,6 +335,14 @@ def auth():
         return 'Sign in to Art Studio',401,{'WWW-Authenticate':'Basic realm="Art Studio"'}
     if request.method == 'POST' and request.headers.get('X-Studio') != '1':
         abort(403)
+    if request.endpoint == 'static':
+        return
+    slug = request.args.get('project',default_id)
+    g.projects = projects()
+    if slug not in g.projects:
+        abort(404,'Unknown project.')
+    g.project = g.projects[slug]
+    g.folder = data if slug==default_id else data/'projects'/slug
 
 
 @app.after_request
@@ -325,9 +375,11 @@ def overview():
         jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
         library = rows(con,'''SELECT v.id,v.asset,v.kind FROM versions v
             JOIN assets a ON a.id=v.asset ORDER BY a.name, v.id DESC''')
-        return jsonify(revision=revision,groups=groups,assets=assets,library=library,jobs=jobs,key=key_path.exists(),models=models,
-                       googleModels=google_models,serverTime=time.time(),googleKey=keys["google"].exists(),
-                       alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
+        return jsonify(revision=revision,groups=g.project['groups'],project=g.project,
+                       projects={k:v['name'] for k,v in g.projects.items()},
+                       assets=assets,library=library,jobs=jobs,key=(g.folder/'openai').exists(),models=models,
+                       googleModels=google_models,serverTime=time.time(),googleKey=(g.folder/'google').exists(),
+                       alternate=alternate,alternateKey=(g.folder/'alternate').exists(),alternateModel=alternate_model)
 
 
 @app.get('/export.zip')
@@ -357,12 +409,12 @@ def export_game():
                                     sha256=row['digest'], path=path))
             if not entries:
                 abort(409, 'Set a generated or uploaded version as current first.')
-            manifest = dict(schema=1, revision=revision, exported=datetime.now(timezone.utc).isoformat(),
+            manifest = dict(schema=1, project=g.project['id'], revision=revision, exported=datetime.now(timezone.utc).isoformat(),
                             assets=entries)
             bundle.writestr('scripts/studio_art/manifest.json', json.dumps(manifest,indent=2))
         archive.seek(0)
         return send_file(archive, mimetype='application/zip', as_attachment=True,
-                         download_name='master-of-battles-art.zip', conditional=False)
+                         download_name=g.project['id']+'-art.zip', conditional=False)
     except Exception:
         archive.close()
         raise
@@ -381,9 +433,10 @@ def image(version):
 @app.post('/key')
 def key():
     value = request.form.get('key','').strip()
-    path = keys.get(request.form.get('provider','openai'))
-    if path is None:
+    provider = request.form.get('provider','openai')
+    if provider not in providers:
         abort(400,'Unknown provider')
+    path = g.folder/provider
     if not value:
         path.unlink(missing_ok=True)
     else:
@@ -433,7 +486,7 @@ def change(con,asset):
         abort(400)
     google = f['model'] in google_models
     provider = 'google' if google else 'alternate' if alternate and f['model']==alternate_model else 'openai'
-    if not keys[provider].exists():
+    if not (g.folder/provider).exists():
         abort(409,'Add a provider key in Settings.')
     options = dict(model=models, quality=['low','medium','high'],background=['transparent','opaque'],
                    size=['1024x1024','1536x1024','1024x1536'],n=['1','2','3','4'])
@@ -453,7 +506,7 @@ def change(con,asset):
     job = con.execute("INSERT INTO jobs(asset,params,ref,status) VALUES(?,?,?,'Running')",
                       (asset,json.dumps(params),ref)).lastrowid
     con.commit()
-    pool.submit(generate,job,asset,params,ref)
+    pool.submit(generate,job,asset,params,ref,g.folder)
 
 
 def estimate(usage):
@@ -492,9 +545,9 @@ def google_error(response, secret):
 
 @app.post('/key/google/test')
 def test_google_key():
-    if not keys['google'].exists():
+    if not (g.folder/'google').exists():
         abort(409, 'Save a Google key first.')
-    secret = keys['google'].read_text()
+    secret = (g.folder/'google').read_text()
     try:
         response = requests.get(google_url, params={'pageSize':1000},
                                 headers={'x-goog-api-key':secret}, timeout=(5,15), allow_redirects=False)
@@ -507,7 +560,7 @@ def test_google_key():
         abort(502, 'Unable to read the Google model list.')
 
 
-def generate(job,asset,params,ref):
+def generate(job,asset,params,ref,folder):
     usage = {}
     result = None
     stage = 'preparing request'
@@ -517,10 +570,10 @@ def generate(job,asset,params,ref):
         custom = alternate and params['model']==alternate_model
         raw = None
         if ref:
-            with db() as con:
+            with db(folder) as con:
                 raw = con.execute('SELECT raw FROM versions WHERE id=?',(ref,)).fetchone()[0]
         if google:
-            headers = {'x-goog-api-key': keys['google'].read_text()}
+            headers = {'x-goog-api-key': (folder/'google').read_text()}
             url = f"{google_url}/{params['model']}:generateContent"
             parts = [{'text': params['prompt']}]
             if raw:
@@ -534,7 +587,7 @@ def generate(job,asset,params,ref):
             if params['model'] == 'gemini-2.5-flash-image':
                 del args['json']['generationConfig']['imageConfig']['imageSize']
         else:
-            secret = alternate_key if custom else key_path
+            secret = folder/('alternate' if custom else 'openai')
             headers = {'Authorization':'Bearer '+secret.read_text()}
             url = (alternate if custom else 'https://api.openai.com/v1')+'/images/'
             if raw:
@@ -567,7 +620,7 @@ def generate(job,asset,params,ref):
             images = [pixels(base64.b64decode(item['b64_json'])) for item in result['data']]
         if images:
             stage = 'saving generated image'
-            with db() as con:
+            with db(folder) as con:
                 for img in images:
                     store(con,asset,img,'Generated',job)
             status = 'Complete'
@@ -579,7 +632,7 @@ def generate(job,asset,params,ref):
         status = f'Failed while {stage} ({type(exc).__name__}). Check provider usage before retrying.'
         if result is not None:
             try:
-                path = data/f'failed-job-{job}.json'
+                path = folder/f'failed-job-{job}.json'
                 with open(path, 'x', encoding='utf-8', opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
                     json.dump(result, file)
                 status += f' Response saved on server as {path.name}.'
@@ -587,6 +640,6 @@ def generate(job,asset,params,ref):
                 status += ' Could not save provider response.'
         app.logger.error('Image job %s: %s', job, status)
     finally:
-        with db() as con:
+        with db(folder) as con:
             con.execute('UPDATE jobs SET status=?,cost=?,usage=? WHERE id=?',
                         (status,None if google or custom else estimate(usage),json.dumps(usage),job))

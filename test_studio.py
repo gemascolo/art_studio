@@ -141,8 +141,8 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(backup.stat().st_mode & 0o777,0o600)
         self.assertEqual(app.json.loads(backup.read_text()),response.json.return_value)
         post('/key',provider='google',key='')
-        self.assertFalse(app.keys['google'].exists())
-        self.assertEqual(app.key_path.read_text(),'openai-test')
+        self.assertFalse((app.data/'google').exists())
+        self.assertEqual((app.data/'openai').read_text(),'openai-test')
         post('/key',key='')
 
     def test_google_diagnostics(self):
@@ -151,7 +151,7 @@ class StudioTest(unittest.TestCase):
         def post(path, **data):
             return client.post(path, auth=auth, headers={'X-Studio':'1'}, data=data)
         post('/key',provider='google',key='private-example')
-        self.addCleanup(app.keys['google'].unlink, missing_ok=True)
+        self.addCleanup((app.data/'google').unlink, missing_ok=True)
         response = Mock(status_code=200,headers={})
         response.json.return_value = {'models': [
             {'name':'models/'+m,'supportedGenerationMethods':['generateContent']}
@@ -269,3 +269,55 @@ class StudioTest(unittest.TestCase):
             self.assertEqual((restored['archived'],restored['current'],restored['prompt']),('',version,'Howling'))
             self.assertEqual(assets()['Heroes-mage']['archived'],'Studio')
             self.assertIn('Removed from Godot',str(client.get('/changes',auth=auth).json))
+
+    def test_project_isolation(self):
+        import zipfile
+        import json
+        with tempfile.TemporaryDirectory() as directory, patch.object(app,'data',Path(directory)):
+            app.setup()
+            client=app.app.test_client()
+            auth=('admin','secret')
+            def get(path,project):
+                return client.get(path,auth=auth,query_string={'project':project})
+            def post(path,project,**fields):
+                return client.post(path,auth=auth,query_string={'project':project},
+                                   headers={'X-Studio':'1'},data=fields)
+            def create(slug):
+                return post('/projects',app.default_id,name='Game '+slug,slug=slug,
+                            categories='Characters, Icons',style='Watercolor')
+            self.assertEqual(create('../bad').status_code,400)
+            self.assertEqual(get('/api','missing').status_code,404)
+            original=get('/api',app.default_id).json
+            images={}
+            for slug,color in [('sky','blue'),('woods','green')]:
+                self.assertEqual(create(slug).status_code,201)
+                self.assertEqual(create(slug).status_code,409)
+                overview=get('/api',slug).json
+                self.assertEqual(overview['assets'],[])
+                self.assertFalse(overview['key'])
+                self.assertEqual(post('/catalog',slug).status_code,409)
+                self.assertEqual(post('/resources',slug,op='create',slug='fox',category='Icons',name='Fox').status_code,200)
+                images[slug]=app.png(Image.new('RGBA',(8,8),color))
+                response=post('/asset/Icons-fox',slug,op='upload',file=(io.BytesIO(images[slug]),'fox.png'))
+                self.assertEqual(response.json[0]['id'],1)
+                post('/key',slug,key='test-'+slug)
+            for slug,image in images.items():
+                self.assertEqual(get('/image/1',slug).data,image)
+                response=get('/export.zip',slug)
+                with zipfile.ZipFile(io.BytesIO(response.data)) as export:
+                    self.assertEqual(export.read('scripts/studio_art/icons/fox.png'),image)
+                    self.assertEqual(json.loads(export.read('scripts/studio_art/manifest.json'))['project'],slug)
+                response.close()
+            response=Mock(status_code=200)
+            response.json.return_value={'data':[{'b64_json':base64.b64encode(images['sky'])}]}
+            with patch('app.requests.post',return_value=response) as provider:
+                post('/asset/Icons-fox','sky',op='generate',prompt='A fox',n=1,ref=1,
+                     model=app.models[0],quality='low',size='1024x1024',background='opaque')
+                self.assertEqual(get('/api','woods').json['jobs'],[])
+                app.pool.submit(lambda:None).result(timeout=5)
+                self.assertEqual(provider.call_args.kwargs['headers']['Authorization'],'Bearer test-sky')
+                self.assertEqual(provider.call_args.kwargs['files']['image'][1],images['sky'])
+            self.assertEqual(get('/api','sky').json['jobs'][0]['status'],'Complete')
+            self.assertEqual(get('/image/2','woods').status_code,404)
+            self.assertEqual(get('/api',app.default_id).json['assets'],original['assets'])
+            self.assertFalse(get('/api',app.default_id).json['key'])

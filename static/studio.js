@@ -15,8 +15,28 @@ function toast(text){
   clearTimeout(timer);
   timer=setTimeout(()=>el.textContent='',5000);
 }
+const projectId=new URLSearchParams(location.search).get('project')||'master-of-battles';
+function scoped(path){
+  return path+(path.includes('?')?'&':'?')+'project='+encodeURIComponent(projectId);
+}
+function switchProject(id){
+  location.assign(id==='master-of-battles'?'/':'/?project='+encodeURIComponent(id));
+}
+$('project').onchange=e=>switchProject(e.target.value);
+$('newProject').onclick=()=>$('projectDialog').showModal();
+const projectForm=$('projectForm');
+projectForm.elements.name.oninput=e=>{
+  const slug=projectForm.elements.slug;
+  if(!slug.dataset.custom)slug.value=e.target.value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,64);
+};
+projectForm.elements.slug.oninput=e=>e.target.dataset.custom=e.target.value?'yes':'';
+projectForm.onsubmit=async e=>{
+  e.preventDefault();
+  const created=await api('/projects',new FormData(projectForm));
+  switchProject(created.id);
+};
 async function api(path,body){
-  const response=await fetch(path,body?{method:'POST',headers:{'X-Studio':'1'},body}:{});
+  const response=await fetch(scoped(path),body?{method:'POST',headers:{'X-Studio':'1'},body}:{});
   if(!response.ok)throw Error((await response.json()).error||'Request failed');
   return response.json();
 }
@@ -25,7 +45,7 @@ function art(v,small=true){
   const img=node('img');
   img.alt='';
   img.loading=small?'lazy':'eager';
-  img.src='/image/'+v+(small?'?small':'');
+  img.src=scoped('/image/'+v+(small?'?small':''));
   return img;
 }
 function render(){
@@ -45,7 +65,7 @@ function render(){
     card.onclick=()=>openAsset(a);
     return card;
   }));
-  if(!list.length)$('gallery').append(node('p','No matches. Try clearing a filter.'));
+  if(!list.length)$('gallery').append(node('p',state.assets.length?'No matches. Try clearing a filter.':'Choose New resource to add your first artwork.'));
 }
 const isGoogle=model=>Object.hasOwn(state.googleModels,model);
 let clockOffset=0;
@@ -110,7 +130,7 @@ function updateProvider(){
   const opaqueOnly=google && fields.model.value!=='gemini-nano-banana-3';
   fields.background.options[0].disabled=opaqueOnly;
   if(opaqueOnly)fields.background.value='opaque';
-  $('opaqueHint').hidden=!opaqueOnly || asset?.category!=='Creatures';
+  $('opaqueHint').hidden=projectId!=='master-of-battles' || !opaqueOnly || asset?.category!=='Creatures';
   for(const select of [fields.quality,fields.n]){
     for(const option of select.options)option.disabled=google&&!option.selected;
   }
@@ -130,7 +150,7 @@ function updateProvider(){
   form.querySelector('.primary').disabled=busy||!ready;
 }
 fields.model.onchange=()=>{
-  if(asset?.category==='Creatures' && fields.background.options[0].disabled)fields.background.value='transparent';
+  if(projectId==='master-of-battles' && asset?.category==='Creatures' && fields.background.options[0].disabled)fields.background.value='transparent';
   updateProvider();
   syncSpritePrompt();
 };
@@ -148,6 +168,8 @@ $('testGoogle').onclick=async()=>{
 $('credentials').elements.provider.onchange=()=>{$('testResult').textContent='';$('credentials').elements.key.value='';updateProvider()};
 async function refresh(){
   state=await api('/api');
+  $('project').replaceChildren(...Object.entries(state.projects).map(([id,name])=>new Option(name,id)));
+  $('project').value=projectId;
   clockOffset=state.serverTime-Date.now()/1000;
   const active=state.assets.filter(a=>!a.archived);
   const n=active.filter(a=>!a.current).length;
@@ -172,7 +194,7 @@ function show(v){
   $('use').hidden=!v||v.id===asset.current||v.kind==='Reference';
   $('download').hidden=$('edit').hidden=!v;
   if(v){
-    $('download').href='/image/'+v.id;
+    $('download').href=scoped('/image/'+v.id);
     $('download').download=asset.id+'-'+v.id+'.png';
   }
   $('versions').replaceChildren(...versions.map(item=>{
@@ -195,7 +217,7 @@ function chooseReference(id){
   const box=$('chosenArt');
   box.hidden=!value;
   if(value){
-    box.querySelector('img').src='/image/'+value+'?small';
+    box.querySelector('img').src=scoped('/image/'+value+'?small');
     box.querySelector('span').textContent=select.selectedOptions[0].text;
   }
 }
@@ -239,6 +261,7 @@ async function loadVersions(mode){
   show(versions.find(v=>v.id===(mode==='current'?asset.current:preview?.id))||versions[0]);
 }
 function originalPrompt(a){
+  if(projectId!=='master-of-battles')return [a.name,a.race,a.tag,state.project.style].filter(Boolean).join('. ');
   return [a.name,...[a.race,a.tag].filter(t=>t&&!a.name.toLowerCase().includes(t.toLowerCase())),'Hand-painted fantasy strategy artwork, upper-left lighting, no lettering.',
     a.category==='Terrain'?'Seamless top-down terrain texture.':a.category==='Creatures'?'Full body facing right, clear silhouette.':'Isolated, centered composition.'].filter(Boolean).join(' ');
 }
@@ -264,7 +287,7 @@ function spritePrompt(a,background){
   ].filter(Boolean).join(' ');
 }
 function syncSpritePrompt(){
-  if(asset?.category==='Creatures' && ['opaque','transparent'].some(bg=>fields.prompt.value===spritePrompt(asset,bg))){
+  if(projectId==='master-of-battles' && asset?.category==='Creatures' && ['opaque','transparent'].some(bg=>fields.prompt.value===spritePrompt(asset,bg))){
     fields.prompt.value=spritePrompt(asset,fields.background.value);
   }
 }
@@ -276,7 +299,7 @@ $('sprite').onclick=()=>{
 };
 async function openAsset(a){
   asset=a;
-  const creature=a.category==='Creatures';
+  const creature=projectId==='master-of-battles' && a.category==='Creatures';
   form.reset();
   if(creature && state.googleKey && !state.key)fields.model.value='gemini-nano-banana-3';
   fields.background.value=a.category==='Terrain'?'opaque':'transparent';
@@ -336,6 +359,15 @@ document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close(
 for(const id of ['query','race','status'])$(id).oninput=render;
 async function boot(){
   await refresh();
+  const primary=projectId==='master-of-battles';
+  document.title='Art Studio · '+state.project.name;
+  $('play').hidden=$('syncCatalog').hidden=!primary;
+  $('zip').href=scoped('/export.zip');
+  if(!primary){
+    $('export').textContent='Export ZIP';
+    $('package').querySelector('h2').textContent='Export '+state.project.name;
+    $('exportHelp').textContent='The ZIP contains current artwork grouped by category under scripts/studio_art and a manifest with the project ID and versions.';
+  }
   if(state.revision){
     const link=node('a','Commit '+state.revision.slice(0,7));
     link.href='https://github.com/gemascolo/art_studio/commit/'+state.revision;
@@ -437,7 +469,7 @@ $('syncCatalog').onclick=()=>{
   $('catalogDialog').showModal();
 };
 async function submitCatalog(apply){
-  const response=await fetch('/catalog'+(apply?'?apply=1':''),{method:'POST',body:catalogText,
+  const response=await fetch(scoped('/catalog'+(apply?'?apply=1':'')),{method:'POST',body:catalogText,
     headers:{'Content-Type':'application/json','X-Studio':'1'}});
   const data=await response.json();
   if(!response.ok)throw Error(data.error||'Invalid catalog');

@@ -82,3 +82,11 @@ From this repository, after importing the project in Godot, run:
 The first command previews changes and projected active counts. The second reads the game again and applies the complete snapshot over SSH. Refresh the studio after a terminal sync. Alternatively, run `./sync_units.sh` to write `godot-catalog.json`, then choose **Check Godot → Choose catalog** and review before selecting **Apply catalog**. The default project is `../masterofbattles`. Override it with `GAME_DIR` and the engine with `GODOT`.
 
 Checks run on demand. They compare creatures, heroes and buildings by ID. The first detailed check records unit stats as a baseline. Future checks report changes including combat stats and keywords. A renamed ID is a removal and an addition. Missing game entries move to Deleted and return with their history if reintroduced. Manually deleted entries stay deleted until restored. A manually restored entry stays active even while absent from Godot. Studio-created entries remain independent. Keep stable IDs distinct from upcoming game definitions. Local field edits persist until the corresponding game field changes.
+
+## Switch projects
+
+Use the header menu to switch projects or **+ New project** to start a blank library. Choose a unique lowercase ID, comma-separated categories (letters only) and optional art direction for new prompts. Project IDs and categories are fixed at creation. Set up provider keys separately in each project.
+
+The root URL opens Master of Battles. Bookmark `/?project=sky-harbor` for a project with ID `sky-harbor`. Separate tabs can use different projects. Running jobs finish in their original project. The same admin login can access all projects. The switcher organizes libraries and does not provide separate user permissions.
+
+Master of Battles retains the original database, catalog sync and Play link. Additional projects keep their database, keys and settings under `data/projects/<id>/`. Back up the entire data directory. Each ZIP includes the project ID in the filename and manifest. Extract different projects into separate destinations because their internal paths can overlap.
