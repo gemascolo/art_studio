@@ -104,3 +104,5 @@ The separate publisher service uses `publish.compose.yaml` in the server's `stud
 In **Publish to Game → Local Godot project**, choose **Download to game folder** and select the directory containing `project.godot`. Allow the browser to write files and confirm the number of changes. The studio saves current generated and uploaded artwork across categories under `scripts/studio_art/`, verifies checksums, skips identical PNGs and protects local edits. It leaves unrelated files and previously downloaded art in place. Reopen Godot to import the textures. This action works independently of the live web build.
 
 If your browser does not offer directory writing, **Download ZIP** in the same dialog and use the import command above.
+
+After a direct game deployment, follow [Refresh the publisher](PUBLISHER_REFRESH.md) before publishing artwork again.
