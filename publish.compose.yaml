@@ -1,0 +1,23 @@
+services:
+  publisher:
+    build:
+      context: .
+      dockerfile: Publisher.Dockerfile
+    command: ["python", "-B", "-u", "/worker.py"]
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+      GODOT: /kit/godot
+      WEB_TEMPLATE: /kit/web_nothreads_release.zip
+    volumes:
+      - ./publisher.py:/worker.py:ro
+      - ./verify_sprites.gd:/verify_sprites.gd:ro
+      - ../publisher:/kit:ro
+      - ../publisher/state:/state
+      - ../data/publish:/queue
+      - ../../public:/live
+      - ../../tls/server.crt:/server.crt:ro
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1152m
+    restart: unless-stopped

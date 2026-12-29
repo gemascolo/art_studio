@@ -382,6 +382,61 @@ def overview():
                        alternate=alternate,alternateKey=(g.folder/'alternate').exists(),alternateModel=alternate_model)
 
 
+@app.route('/publish',methods=['GET','POST'])
+def publication():
+    if g.project['id'] != default_id:
+        abort(403,'Publishing is only configured for Master of Battles.')
+    queue = data/'publish'
+    ready = queue/'ready.json'
+    pending = queue/'pending'
+    status_file = queue/'status.json'
+    if not ready.is_file():
+        abort(503,'The game publisher is not configured.')
+    running = pending.exists()
+    if not running and time.time()-ready.stat().st_mtime>30:
+        abort(503,'The game publisher is offline.')
+    server = json.loads(ready.read_text())
+    status = json.loads(status_file.read_text()) if status_file.exists() else {}
+    if running and not status.get('running'):
+        status = dict(message='Queued for publication')
+    if running and request.method=='POST':
+        abort(409,'A publication is already running.')
+    with db() as con:
+        con.execute('BEGIN')
+        choices = rows(con,"""SELECT a.id,a.name,v.digest,v.id AS version FROM assets a
+            JOIN versions v ON a.current=v.id AND a.id=v.asset
+            WHERE a.archived='' AND a.category IN ('Creatures','Heroes')
+            AND v.kind IN ('Generated','Upload') ORDER BY a.id""")
+        selected = {a['id']:a['digest'] for a in choices if a['id'] in server['roster']}
+        previous = server['sprites']
+        changed = [a for a in choices if a['id'] in selected and previous.get(a['id'])!=a['digest']]
+        removed = sorted(previous.keys()-selected.keys())
+        excluded = [a['name'] for a in choices if a['id'] not in selected]
+        token = hashlib.sha256(json.dumps([previous,selected],sort_keys=True).encode()).hexdigest()
+        if request.method=='GET':
+            return jsonify(total=len(selected),changed=changed,removed=removed,excluded=excluded,
+                           token=token,running=running,status=status)
+        if request.form.get('token')!=token:
+            abort(409,'Selection changed. Reopen Publish to Game to review it.')
+        if not selected or not (changed or removed):
+            abort(409,'No eligible changes to publish.')
+        # Only a completely written snapshot becomes visible to the worker.
+        with tempfile.TemporaryDirectory(dir=queue,ignore_cleanup_errors=True) as temp:
+            staging = Path(temp)
+            for a in choices:
+                if a['id'] in selected:
+                    raw = con.execute('SELECT raw FROM versions WHERE id=?',(a['version'],)).fetchone()[0]
+                    (staging/(a['id']+'.png')).write_bytes(raw)
+            (staging/'selection.json').write_text(json.dumps(selected))
+            try:
+                staging.rename(pending)
+            except OSError:
+                if pending.exists():
+                    abort(409,'A publication is already running.')
+                raise
+        return jsonify(queued=True),202
+
+
 @app.get('/export.zip')
 def export_game():
     # A single SELECT keeps the PNGs and manifest in the same SQLite snapshot.

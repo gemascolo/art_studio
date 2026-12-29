@@ -12,7 +12,7 @@ ssh -F /dev/null -o IdentitiesOnly=yes -i ~/.ssh/gaston bardiel@192.168.1.112 'c
 2. Open a card. Upload artwork makes a new current version. Add reference keeps an image for editing without replacing the current one. Use still PNG, JPEG or WebP files under 12 MiB and up to 16 megapixels.
 3. Use Set API key to configure OpenAI. Keys are stored as private plaintext files on the server. Only submit artwork you intend to share with the selected provider. The server sends a request only when you confirm Generate.
 4. Save a prompt or select Edit preview and describe changes. Check the reference dropdown before generating. Select None for text-only generation. Choose one to four outputs and a transparent or opaque background.
-5. View results under Versions. Select a version and use Set current to switch or restore. Download PNG to export. Studio changes never overwrite game files or deploy a game build.
+5. View results under Versions. Select a version and use Set current to switch or restore. Download PNG to export. Only the separate Publish to Game action deploys battle sprites to the live server.
 
 History includes model, prompt, settings, status and estimated OpenAI usage costs. The estimate uses uncached rates of $5 per million text input tokens, $8 per million image input tokens and $30 per million output tokens. Missing usage and alternative providers are excluded. Check actual charges with your provider. See [Flare](https://developers.openai.com/api/docs/models/gpt-image-2.6-flare) and [Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst).
 
@@ -47,7 +47,7 @@ Creature cards suggest a right-facing pixel art sprite. Use **Pixel art prompt**
 ## Export to Game
 
 1. Choose **Set current** on the version you want for each asset. Uploads become current immediately. Generated alternatives require selection.
-2. Open **Export to Game**, review the names and version numbers, then choose **Download ZIP**. The download reflects current selections at download time. Original game files, references, prompts, credentials and unselected versions are excluded.
+2. Open **Export ZIP**, review the names and version numbers, then choose **Download ZIP**. The download reflects current selections at download time. Original game files, references, prompts, credentials and unselected versions are excluded.
 3. In the Art Studio repository, run the following with Python 3.10 or later. Adjust the paths if your game or download is elsewhere.
 
 ```sh
@@ -90,3 +90,11 @@ Use the header menu to switch projects or **+ New project** to start a blank lib
 The root URL opens Master of Battles. Bookmark `/?project=sky-harbor` for a project with ID `sky-harbor`. Separate tabs can use different projects. Running jobs finish in their original project. The same admin login can access all projects. The switcher organizes libraries and does not provide separate user permissions.
 
 Master of Battles retains the original database, catalog sync and Play link. Additional projects keep their database, keys and settings under `data/projects/<id>/`. Back up the entire data directory. Each ZIP includes the project ID in the filename and manifest. Extract different projects into separate destinations because their internal paths can overlap.
+
+## Publish battle artwork
+
+In Master of Battles, choose **Publish to Game** to compare current creature and hero versions against the installed game. Review updated sprites, removals and any IDs outside the build roster. **Back up and publish** freezes that selection and starts a server build. The dialog can be closed and reopened while it runs. After verification, refresh the game on port 8095. Keep at least one selected sprite. Use **Export ZIP** for other artwork or to update a local checkout.
+
+Publishing uses the fixed server game source snapshot. It neither commits to the game repository nor syncs game code. A changed live pack blocks publishing until the server build kit is refreshed. The worker tests the exported battle scene, backs up the two changed files, replaces them, compares the HTTPS responses with the staged files and restores the previous files if verification fails. It retains the last three successful backup directories under `studio/publisher/state`.
+
+The separate publisher service uses `publish.compose.yaml` in the server's `studio/src`. Its setup requires a matching game checkout under `studio/publisher/base` with `tools/build_web.sh`, the source scripts, scenes, project.godot and the matching Studio art manifest. The kit also contains the Godot Linux binary named `godot`, `web_nothreads_release.zip`, `catalog.json` from the matching game and `state/initial` containing the matching live index.pck SHA-256. Create the empty queue directory `studio/data/publish` and state directory as the service user. Deploy Publisher.Dockerfile, publisher.py, verify_sprites.gd and publish.compose.yaml to studio/src and run `docker compose -p mobpublisher -f publish.compose.yaml up -d --build --force-recreate` while idle. The worker has no access to Studio keys, game TLS private key or Docker socket.

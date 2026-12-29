@@ -2,7 +2,7 @@
 <title>Art Studio</title><link rel="stylesheet" href="/static/style.css">
 <header><span>✦ ART STUDIO</span>
 <select id="project" aria-label="Switch project"></select><button id="newProject">+ New project</button><div class="grow"></div>
-<button id="export">Export to Game</button><button id="history">History</button><button id="settings">Settings</button><a id="play" hidden href="https://192.168.1.112:8095/" target="_blank" rel="noopener">Play ↗</a></header>
+<button id="export">Export ZIP</button><button id="publish" hidden>Publish to Game</button><button id="history">History</button><button id="settings">Settings</button><a id="play" hidden href="https://192.168.1.112:8095/" target="_blank" rel="noopener">Play ↗</a></header>
 <main><div class="row"><h1>Asset library</h1><span id="summary"></span></div>
 <div class="row"><button class="primary" id="addResource">New resource</button><button id="syncCatalog">Check Godot</button><button id="records">Deleted &amp; history</button></div>
 <nav></nav><div class="row controls"><input type="search" id="query" placeholder="Search by name, school or ID…" class="grow" aria-label="Search artwork">
@@ -65,8 +65,17 @@
 <form id="credentials"><select name="provider" aria-label="Key destination"><option value="openai">OpenAI</option><option value="google">Google AI Studio</option></select><input type="password" name="key" autocomplete="off" placeholder="Provider API key" required><button class="primary">Save key</button></form>
 <button id="testGoogle" hidden>Test saved Google key</button>
 <p id="testResult" role="status"></p><button id="remove">Remove key</button></dialog>
+<dialog id="publishDialog"><button class="close" aria-label="Close">×</button>
+<h2>Publish to Game</h2>
+<p>Update the live Master of Battles game on port 8095 with current creature and hero sprites. Other artwork stays in Studio. The server builds and tests a copy before replacing the live game.</p>
+<b id="publishSummary"></b><div id="publishItems"></div>
+<progress hidden id="publishProgress" aria-label="Publishing"></progress>
+<p role="status" id="publishState"></p>
+<div class="row"><button class="primary" id="startPublication" disabled>Back up and publish</button>
+<a href="https://192.168.1.112:8095/" target="_blank" rel="noopener">Open game ↗</a></div>
+<p>You can close this window during a build. Reopen it to check progress.</p></dialog>
 <dialog id="package"><button class="close" aria-label="Close">×</button>
-<h2>Export to Game</h2>
+<h2>Export ZIP</h2>
 <p id="packageCount"></p>
 <p>Includes current uploads and generated artwork. References, original game files and unused versions stay in Studio.</p>
 <div id="packageList"></div>

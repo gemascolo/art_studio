@@ -52,3 +52,8 @@ footer{border-top:1px solid #d2d8d1;padding:18px 5%;text-align:center;color:#506
 #project{width:auto;max-width:min(300px,72vw);background:#193e3a;color:white;border-color:#51706b;margin:0;font:20px Georgia,serif}
 #newProject{border-color:#51706b}
 #projectDialog p{color:#506764}
+header #publish{background:#ebbf76;color:#102e2d}
+#publishItems{max-height:36vh;overflow:auto;margin:12px 0}
+#publishItems img{width:54px;height:54px;object-fit:contain}
+#publishItems span{margin-left:auto}
+#publishProgress{width:100%;accent-color:#176255}

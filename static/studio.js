@@ -337,6 +337,51 @@ form.onsubmit=async e=>{
   e.preventDefault();
   if(confirm('Send prompt'+(fields.ref.value?' and reference '+fields.ref.selectedOptions[0].text:'')+' to '+providerName()+' for '+fields.n.value+' paid image(s)?'))await mutate('generate');
 };
+const publishDialog=$('publishDialog');
+let publicationTimer;
+async function reviewPublication(){
+  clearTimeout(publicationTimer);
+  const start=$('startPublication');
+  start.disabled=true;
+  try{
+    const result=await api('/publish');
+    if(!publishDialog.open)return;
+    $('publishProgress').hidden=!result.running;
+    $('publishState').textContent=result.status.message?
+      result.status.message+(result.status.time?' · '+new Date(result.status.time*1000).toLocaleString():''):'';
+    $('publishSummary').textContent=result.total+' battle sprites · '+result.changed.length+' new or updated · '+result.removed.length+' returning to procedural figures';
+    const items=$('publishItems');
+    items.replaceChildren();
+    for(const entry of result.changed){
+      const row=node('div',null,'row');
+      row.append(art(entry.version),node('b',entry.name),node('span','Version #'+entry.version));
+      items.append(row);
+    }
+    for(const id of result.removed)items.append(node('p',id+' → procedural figure'));
+    if(result.excluded.length)items.append(node('p','Outside the server roster and skipped: '+result.excluded.join(', ')));
+    start.disabled=result.running||!result.total||!(result.changed.length||result.removed.length);
+    start.textContent=result.running?'Publishing…':!result.total?'No sprites selected':start.disabled?'Already up to date':'Back up and publish';
+    start.onclick=async()=>{
+      start.disabled=true;
+      try{
+        await api('/publish',new URLSearchParams({token:result.token}));
+        await reviewPublication();
+      }catch(error){$('publishState').textContent=error.message}
+    };
+    if(result.running)publicationTimer=setTimeout(reviewPublication,2500);
+  }catch(error){
+    $('publishState').textContent=error.message;
+    $('publishProgress').hidden=true;
+  }
+}
+$('publish').onclick=()=>{
+  $('publishState').textContent='Checking the live game…';
+  $('publishSummary').textContent='';
+  $('publishItems').replaceChildren();
+  publishDialog.showModal();
+  reviewPublication();
+};
+publishDialog.onclose=()=>clearTimeout(publicationTimer);
 $('export').onclick=async()=>{
   await refresh();
   const items=state.assets.filter(a=>!a.archived&&['Generated','Upload'].includes(a.status));
@@ -361,7 +406,7 @@ async function boot(){
   await refresh();
   const primary=projectId==='master-of-battles';
   document.title='Art Studio · '+state.project.name;
-  $('play').hidden=$('syncCatalog').hidden=!primary;
+  $('publish').hidden=$('play').hidden=$('syncCatalog').hidden=!primary;
   $('zip').href=scoped('/export.zip');
   if(!primary){
     $('export').textContent='Export ZIP';

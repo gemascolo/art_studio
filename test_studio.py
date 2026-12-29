@@ -321,3 +321,56 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(get('/image/2','woods').status_code,404)
             self.assertEqual(get('/api',app.default_id).json['assets'],original['assets'])
             self.assertFalse(get('/api',app.default_id).json['key'])
+
+    def test_publish_snapshot(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory, patch.object(app,'data',Path(directory)):
+            app.setup()
+            client=app.app.test_client()
+            auth=('admin','secret')
+            headers={'X-Studio':'1'}
+            def post(path,**fields):
+                return client.post(path,auth=auth,headers=headers,data=fields)
+            self.assertEqual(client.get('/publish').status_code,401)
+            post('/projects',slug='other',categories='Heroes',name='Other')
+            self.assertEqual(client.get('/publish?project=other',auth=auth).status_code,403)
+            queue=Path(directory)/'publish'
+            queue.mkdir()
+            (queue/'ready.json').write_text(json.dumps(dict(roster=['Heroes-a','Heroes-b'],sprites={'Heroes-b':'old'})))
+            def review():
+                return client.get('/publish',auth=auth).json
+            old=review()
+            image=app.png(Image.new('RGBA',(5,5),'red'))
+            post('/asset/Heroes-a',op='upload',file=(io.BytesIO(image),'a.png'))
+            self.assertEqual(post('/publish',token=old['token']).status_code,409)
+            current=review()
+            self.assertEqual(current['removed'],['Heroes-b'])
+            self.assertEqual(current['changed'][0]['id'],'Heroes-a')
+            self.assertEqual(post('/publish',token=current['token']).status_code,202)
+            self.assertTrue(review()['running'])
+            self.assertEqual(post('/publish',token=current['token']).status_code,409)
+            post('/asset/Heroes-a',op='upload',file=(io.BytesIO(app.png(Image.new('RGBA',(4,4)))),'new.png'))
+            self.assertEqual((queue/'pending/Heroes-a.png').read_bytes(),image)
+
+    def test_publish_rollback(self):
+        import publisher
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            state,live,pending,web=[root/i for i in ['state','live','pending','web']]
+            for d in [state,live,pending,web]:
+                d.mkdir()
+            for name in publisher.files:
+                (live/name).write_bytes(b'previous')
+                (web/name).write_bytes(b'new')
+            release={'pack':publisher.checksum(live/'index.pck'),'sprites':{}}
+            (pending/'selection.json').write_text(json.dumps({'Heroes-a':'digest'}))
+            with patch.multiple(publisher,state=state,live=live,pending=pending,queue=root), \
+                 patch.object(publisher,'build',return_value=web), \
+                 patch.object(publisher,'verify_live',side_effect=[ValueError('mismatch'),None]):
+                with self.assertRaisesRegex(ValueError,'mismatch'):
+                    publisher.publish(release,{'Heroes-a'})
+                publisher.restore()
+                for name in publisher.files:
+                    self.assertEqual((live/name).read_bytes(),b'previous')
+                self.assertEqual(json.loads((state/'release.json').read_text()),release)
