@@ -83,7 +83,7 @@ function log(container,jobs){
       if(!editor.open||asset.id!==target.id)await openAsset(target);
       fields.model.value=params.model;updateProvider();
       for(const k of ['prompt','model','n','quality','background','size'])fields[k].value=params[k];
-      fields.ref.value=job.ref||'';updateProvider();
+      chooseReference(job.ref);updateProvider();
     };
     entry.append(title,node('p',job.created+' UTC · '+params.model+' · '+params.n+' × '+(isGoogle(params.model)?({'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params.size]+' · 1K'):params.size)+' · '+params.quality+' · '+params.background+(job.ref?' · reference #'+job.ref:'')+(job.cost==null?'':' · ~$'+job.cost.toFixed(4))),node('p',params.prompt),reuse);
     container.append(entry);
@@ -179,6 +179,52 @@ function show(v){
     return button;
   }));
 }
+function chooseReference(id){
+  const select=fields.ref;
+  const value=id?String(id):'';
+  if(value && !Array.from(select.options).some(o=>o.value===value)){
+    const v=state.library.find(v=>String(v.id)===value);
+    const source=v && state.assets.find(a=>a.id===v.asset);
+    if(!source)throw Error('Reference unavailable. Choose another image.');
+    select.add(new Option(source.name+' · #'+v.id+' '+v.kind,value));
+  }
+  select.value=value;
+  const box=$('chosenArt');
+  box.hidden=!value;
+  if(value){
+    box.querySelector('img').src='/image/'+value+'?small';
+    box.querySelector('span').textContent=select.selectedOptions[0].text;
+  }
+}
+function renderReferences(){
+  const results=$('artResults'), query=$('artQuery').value.trim().toLowerCase();
+  const sources=new Map(state.assets.map(a=>[a.id,a]));
+  results.replaceChildren();
+  for(const v of state.library){
+    const a=sources.get(v.asset);
+    if(!a || a.id===asset.id || ($('artScope').value==='current' && a.current!==v.id))continue;
+    if(![a.name,a.category,a.race,a.tag,a.id,'#'+v.id].join(' ').toLowerCase().includes(query))continue;
+    const button=node('button',null,'card'), thumb=node('div',null,'art');
+    thumb.append(art(v.id));
+    button.append(thumb,node('b',a.name),node('span',a.category+' · #'+v.id+' · '+(a.current===v.id?'Current':v.kind)));
+    button.onclick=()=>{chooseReference(v.id);$('artPicker').close()};
+    results.append(button);
+  }
+  if(!results.childElementCount)results.append(node('p','No matches. Try All versions or clear the search.'));
+}
+$('browseArt').onclick=async()=>{
+  const target=asset.id;
+  await refresh();
+  if(!editor.open || asset.id!==target)return;
+  $('artQuery').value='';
+  $('artScope').value='current';
+  renderReferences();
+  $('artPicker').showModal();
+  $('artQuery').focus();
+};
+$('artQuery').oninput=$('artScope').onchange=renderReferences;
+fields.ref.onchange=()=>chooseReference(fields.ref.value);
+$('clearArt').onclick=()=>chooseReference('');
 async function loadVersions(mode){
   const id=asset.id, result=await api('/asset/'+id);
   if(id!==asset.id)return;
@@ -186,7 +232,7 @@ async function loadVersions(mode){
   asset=state.assets.find(a=>a.id===id);
   const ref=fields.ref.value;
   fields.ref.replaceChildren(new Option('None · create from text',''),...versions.map(v=>new Option('#'+v.id+' '+v.kind,v.id)));
-  fields.ref.value=mode==='reference'?versions[0].id:ref;
+  chooseReference(mode==='reference'?versions[0].id:ref);
   show(versions.find(v=>v.id===(mode==='current'?asset.current:preview?.id))||versions[0]);
 }
 function originalPrompt(a){
@@ -235,6 +281,7 @@ async function openAsset(a){
   $('sprite').hidden=!creature;
   $('preview').classList.toggle('sprite',creature);
   fields.ref.replaceChildren();
+  chooseReference('');
   const original=originalPrompt(a);
   fields.prompt.value=creature && (!a.prompt || a.prompt===original)?spritePrompt(a,'transparent'):a.prompt||original;
   syncSpritePrompt();
@@ -258,12 +305,12 @@ for(const op of ['upload','reference'])$(op).onchange=async e=>{
   const file=e.target.files[0];e.target.value='';
   if(file)await mutate(op,{file});
 };
-$('edit').onclick=()=>{fields.ref.value=preview.id;fields.prompt.focus();fields.prompt.select()};
+$('edit').onclick=()=>{chooseReference(preview.id);fields.prompt.focus();fields.prompt.select()};
 $('save').onclick=()=>mutate('save');
 $('use').onclick=()=>mutate('select',{v:preview.id});
 form.onsubmit=async e=>{
   e.preventDefault();
-  if(confirm('Send prompt'+(fields.ref.value?' and image #'+fields.ref.value:'')+' to '+providerName()+' for '+fields.n.value+' paid image(s)?'))await mutate('generate');
+  if(confirm('Send prompt'+(fields.ref.value?' and reference '+fields.ref.selectedOptions[0].text:'')+' to '+providerName()+' for '+fields.n.value+' paid image(s)?'))await mutate('generate');
 };
 $('export').onclick=async()=>{
   await refresh();

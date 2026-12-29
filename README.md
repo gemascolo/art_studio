@@ -59,3 +59,7 @@ The importer checks SHA-256 digests, skips identical PNGs and refuses to overwri
 The battle renderer uses creature and hero PNGs with a procedural fallback. For a separate game checkout without this integration, apply the included patch once from the studio repository with `git -C ../masterofbattles apply "$PWD/godot-battle-art.patch"`. Other categories are packaged for review without replacing map textures, terrain atlases or building art.
 
 Open the game in Godot to import textures. Review and commit the game changes separately. The existing `tools/build_web.sh` includes the scripts directory. Rebuild and publish the game to update the live web version. Exporting from Studio does not publish the game.
+
+## Reference another studio card
+
+Open the destination card and select **Choose from studio**. Search by name, race, category, ID or version number. Switch from **Current artwork** to **All versions** for older versions, unused generations and uploaded references. Select a thumbnail to attach that exact version. **Clear** returns to text-only generation. The source card stays unchanged, and **Reuse settings** restores the original reference even if the source's current artwork has changed. Confirm Generate only if you want to send the selected image and prompt to the provider.

@@ -179,7 +179,9 @@ def overview():
             (SELECT count(*) FROM versions WHERE asset=a.id AND kind!='Reference') total
             FROM assets a LEFT JOIN versions v ON v.id=a.current ORDER BY a.rowid''')
         jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
-        return jsonify(revision=revision,assets=assets,jobs=jobs,key=key_path.exists(),models=models,
+        library = rows(con,'''SELECT v.id,v.asset,v.kind FROM versions v
+            JOIN assets a ON a.id=v.asset ORDER BY a.name, v.id DESC''')
+        return jsonify(revision=revision,assets=assets,library=library,jobs=jobs,key=key_path.exists(),models=models,
                        googleModels=google_models,serverTime=time.time(),googleKey=keys["google"].exists(),
                        alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
 
@@ -297,8 +299,8 @@ def change(con,asset):
     params = {k:f[k] for k in options}
     params.update(prompt=prompt,n=int(f['n']),output_format='png')
     ref = f.get('ref') or None
-    if ref and not con.execute('SELECT 1 FROM versions WHERE id=? AND asset=?',(ref,asset)).fetchone():
-        abort(400)
+    if ref and not con.execute('SELECT 1 FROM versions WHERE id=?',(ref,)).fetchone():
+        abort(400,'Reference image not found.')
     if con.execute("SELECT 1 FROM jobs WHERE status='Running'").fetchone():
         abort(409,'Wait for the current generation to finish.')
     job = con.execute("INSERT INTO jobs(asset,params,ref,status) VALUES(?,?,?,'Running')",

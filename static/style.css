@@ -38,3 +38,10 @@ footer{border-top:1px solid #d2d8d1;padding:18px 5%;text-align:center;color:#506
 #packageList span{margin-left:auto;font-size:13px}
 #package code{overflow-wrap:anywhere}
 #zip:not([hidden]){display:inline-block}
+#artPicker{width:min(94vw,880px)}
+#artScope{width:auto}
+#artResults{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px;max-height:58vh;overflow:auto}
+#artResults .art{height:124px}
+#chosenArt:not([hidden]){display:flex;margin-bottom:12px}
+#chosenArt[hidden]{display:none}
+#chosenArt img{width:76px;height:76px;object-fit:contain;background:#d5dcd7;border-radius:8px}

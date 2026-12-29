@@ -83,7 +83,12 @@ class StudioTest(unittest.TestCase):
         self.assertNotIn(b'google-test',overview.data)
         self.assertEqual(post(path,**dict(params,n=2)).status_code,400)
         image = app.png(Image.new('RGBA',(8,8)))
-        ref = post(path,op='reference',file=(io.BytesIO(image),'b.png')).json[0]['id']
+        source = '/asset/Heroes-a'
+        ref = post(source,op='reference',file=(io.BytesIO(image),'b.png')).json[0]['id']
+        library = client.get('/api',auth=auth).json['library']
+        self.assertIn(dict(id=ref,asset='Heroes-a',kind='Reference'),library)
+        self.assertEqual(post(path,ref=999999,**params).status_code,400)
+        before = client.get(source,auth=auth).json
         inline = dict(mimeType='image/png',data=base64.b64encode(image).decode())
         jpeg = io.BytesIO()
         Image.new('RGB',(32,24)).save(jpeg,'JPEG')
@@ -107,6 +112,7 @@ class StudioTest(unittest.TestCase):
                 job = client.get('/api',auth=auth).json['jobs'][0]
                 self.assertIn('no image' if reference is None else 'Complete',job['status'])
                 self.assertIsNone(job['cost'])
+        self.assertEqual(client.get(source,auth=auth).json,before)
         versions = client.get(path,auth=auth).json
         self.assertEqual((versions[0]['kind'],versions[0]['w'],versions[0]['h']),('Generated',32,24))
         sprite = Image.new('RGBA',(8,8))
