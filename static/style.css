@@ -45,3 +45,7 @@ footer{border-top:1px solid #d2d8d1;padding:18px 5%;text-align:center;color:#506
 #chosenArt:not([hidden]){display:flex;margin-bottom:12px}
 #chosenArt[hidden]{display:none}
 #chosenArt img{width:76px;height:76px;object-fit:contain;background:#d5dcd7;border-radius:8px}
+#editor.deleted #generate,#editor.deleted #use,#editor.deleted .upload,#editor.deleted #edit{display:none}
+#catalogReview,#changeList{max-height:44vh;overflow:auto;overflow-wrap:anywhere;margin:18px 0}
+#deleteResource{color:#972b21}
+#editor>.row{margin-bottom:14px}

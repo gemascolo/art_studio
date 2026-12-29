@@ -97,8 +97,6 @@ def store(con, asset, image, kind, job=None):
 
 
 def catalog():
-    for row in json.loads((source/'catalog.json').read_text()):
-        yield row, None
     for race in sorted((source/'cities').iterdir()):
         if race.is_dir():
             label = race.name.replace('_',' ').title()
@@ -116,6 +114,137 @@ def catalog():
                 yield [kind,file.stem,name,'',''], im
 
 
+groups = ['Creatures','Heroes','Buildings','Cities','Terrain','Resources','Locations']
+managed = groups[:3]
+
+
+def record(con, asset, action, details=''):
+    con.execute('INSERT INTO changes(asset,action,details) VALUES(?,?,?)',(asset,action,details))
+
+
+def reconcile(con, snapshot):
+    """Apply one complete game snapshot inside the caller's transaction."""
+    existing = {r['id']:r for r in con.execute('SELECT * FROM assets')}
+    seen = set()
+    changes = []
+    if not isinstance(snapshot,list):
+        abort(400,'Expected a Godot catalog array.')
+    for entry in snapshot:
+        if (not isinstance(entry,list) or len(entry) not in (5,6)
+                or not all(isinstance(x,str) for x in entry[:5])
+                or entry[0] not in managed or not re.fullmatch('[A-Za-z0-9_-]+',entry[1])
+                or not entry[2].strip() or (len(entry)==6 and not isinstance(entry[5],dict))):
+            abort(400,'Invalid Godot catalog entry.')
+        category,slug,name,race,tag = entry[:5]
+        key = category+'-'+slug
+        if key in seen:
+            abort(400,'Duplicate ID '+key)
+        seen.add(key)
+        old = existing.get(key)
+        if old and old['origin']=='Studio':
+            abort(409,'Studio resource already uses '+key+'. Resolve the ID conflict before syncing.')
+        previous = json.loads(old['definition']) if old and old['definition'] else {}
+        definition = dict(name=name,race=race,tag=tag)
+        if len(entry)==6:
+            definition['stats'] = entry[5]
+        elif 'stats' in previous:
+            definition['stats'] = previous['stats']
+        saved = json.dumps(definition,sort_keys=True)
+        if not old:
+            con.execute('INSERT INTO assets(id,category,name,race,tag,definition) VALUES(?,?,?,?,?,?)',
+                        (key,category,name,race,tag,saved))
+            changes.append((key,'Added by Godot',name))
+            continue
+        baseline = previous or {k:old[k] for k in ('name','race','tag')}
+        fields = [k for k in ('name','race','tag') if baseline[k]!=definition[k]]
+        before,after = baseline.get('stats',{}),definition.get('stats',{})
+        stats = sorted(k for k in before.keys()|after.keys() if before.get(k)!=after.get(k)) if before else []
+        if old['absent']:
+            changes.append((key,'Returned to Godot',name))
+        if fields or stats:
+            diff = {k:[baseline[k],definition[k]] for k in fields}
+            diff.update({k:[before.get(k),after.get(k)] for k in stats})
+            changes.append((key,'Modified by Godot',json.dumps(diff,ensure_ascii=False)))
+        # Preserve local labels when the corresponding game field did not change.
+        values = [definition[k] if k in fields else old[k] for k in ('name','race','tag')]
+        if saved!=old['definition'] or old['absent']:
+            con.execute("""UPDATE assets SET name=?,race=?,tag=?,definition=?,absent=0,
+                archived=CASE WHEN archived='Godot' THEN '' ELSE archived END WHERE id=?""",
+                (*values,saved,key))
+    for key,old in existing.items():
+        if old['category'] not in managed or old['origin']=='Studio' or old['absent'] or key in seen:
+            continue
+        if con.execute("SELECT 1 FROM jobs WHERE asset=? AND status='Running'",(key,)).fetchone():
+            abort(409,'Wait for the running generation before removing '+key)
+        con.execute("""UPDATE assets SET absent=1,archived=CASE WHEN archived='' THEN 'Godot'
+                       ELSE archived END WHERE id=?""",(key,))
+        changes.append((key,'Removed from Godot',old['name']))
+    for item in changes:
+        record(con,*item)
+    return changes
+
+
+@app.post('/catalog')
+def sync_catalog():
+    snapshot = request.get_json()
+    if not isinstance(snapshot,list) or any(not any(isinstance(r,list) and r and r[0]==g for r in snapshot) for g in managed):
+        abort(400,'Incomplete catalog. Include creatures, heroes and buildings.')
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        changes = reconcile(con,snapshot)
+        counts = dict(con.execute("SELECT category,count(*) FROM assets WHERE archived='' GROUP BY category"))
+        if request.args.get('apply')!='1':
+            con.rollback()
+        return jsonify(changes=changes,counts=counts)
+
+
+@app.get('/changes')
+def changes():
+    with db() as con:
+        return jsonify(rows(con,'SELECT * FROM changes ORDER BY id DESC'))
+
+
+@app.post('/resources')
+def resources():
+    f = request.form
+    op = f['op']
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        if op in ('create','update'):
+            name,race,tag = (f.get(k,'').strip() for k in ('name','race','tag'))
+            if not name or max(map(len,(name,race,tag)))>120:
+                abort(400,'Provide a name and keep each field within 120 characters.')
+        if op=='create':
+            group,slug = f['category'],f['slug'].strip()
+            if group not in groups or not re.fullmatch('[a-z0-9_-]{1,96}',slug):
+                abort(400,'Choose a category and a lowercase ID using letters, numbers, hyphens or underscores.')
+            key = group+'-'+slug
+            if con.execute('SELECT 1 FROM assets WHERE id=? COLLATE NOCASE',(key,)).fetchone():
+                abort(409,'ID already exists. Check deleted resources as well.')
+            con.execute("INSERT INTO assets(id,category,name,race,tag,origin) VALUES(?,?,?,?,?,'Studio')",
+                        (key,group,name,race,tag))
+            record(con,key,'Created',name)
+        else:
+            key = f['id']
+            old = con.execute('SELECT * FROM assets WHERE id=?',(key,)).fetchone()
+            if not old:
+                abort(404)
+            if bool(old['archived']) != (op=='restore'):
+                abort(409,'Resource state changed. Refresh the library.')
+            if op=='update':
+                con.execute('UPDATE assets SET name=?,race=?,tag=? WHERE id=?',(name,race,tag,key))
+                record(con,key,'Edited',json.dumps({k:[old[k],v] for k,v in
+                       [('name',name),('race',race),('tag',tag)] if old[k]!=v},ensure_ascii=False))
+            elif op in ('delete','restore'):
+                if con.execute("SELECT 1 FROM jobs WHERE asset=? AND status='Running'",(key,)).fetchone():
+                    abort(409,'Wait for the running generation to finish.')
+                con.execute('UPDATE assets SET archived=? WHERE id=?',('Studio' if op=='delete' else '',key))
+                record(con,key,'Deleted' if op=='delete' else 'Restored',old['name'])
+            else:
+                abort(400)
+        return jsonify(id=key)
+
+
 def setup():
     with db() as con:
         con.executescript('''
@@ -123,13 +252,28 @@ def setup():
         CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, category,name,race,tag,current INTEGER,prompt TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY,asset,kind,digest,w,h,raw BLOB,thumb BLOB,job,created DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,asset,params,ref,status,cost REAL,usage,created DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,asset,action,details,created DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
         UPDATE jobs SET status='Interrupted. Check billing before retrying.' WHERE status='Running';
         ''')
+        columns = {r['name'] for r in con.execute('PRAGMA table_info(assets)')}
+        for col,default in [('archived',"''"),('origin',"'Godot'"),('definition',"''"),('absent','0')]:
+            if col not in columns:
+                con.execute(f'ALTER TABLE assets ADD COLUMN {col} DEFAULT {default}')
+        raw = (source/'catalog.json').read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if not con.execute("SELECT 1 FROM settings WHERE key='catalog' AND value=?",(digest,)).fetchone():
+            snapshot = json.loads(raw)
+            if not snapshot or any(not any(row[0]==g for row in snapshot) for g, in con.execute(
+                    "SELECT DISTINCT category FROM assets WHERE origin='Godot' AND category IN ('Creatures','Heroes','Buildings')")):
+                raise ValueError('Incomplete game catalog')
+            reconcile(con,snapshot)
+            con.execute("INSERT OR REPLACE INTO settings VALUES('catalog',?)",(digest,))
         for row, image in catalog():
             category, slug, name, race, tag = row
             asset = category+'-'+slug
             con.execute('''INSERT INTO assets(id,category,name,race,tag) VALUES(?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET name=excluded.name,race=excluded.race,tag=excluded.tag''',
+                ON CONFLICT(id) DO NOTHING''',
                 (asset,category,name,race,tag))
             if image:
                 version = store(con,asset,image,'Game')
@@ -175,13 +319,13 @@ def rows(con,sql,args=()):
 @app.get('/api')
 def overview():
     with db() as con:
-        assets = rows(con,'''SELECT a.*,coalesce(v.kind,'Missing') status,
+        assets = rows(con,'''SELECT a.id,a.category,a.name,a.race,a.tag,a.current,a.prompt,a.origin,a.archived,a.absent,coalesce(v.kind,'Missing') status,
             (SELECT count(*) FROM versions WHERE asset=a.id AND kind!='Reference') total
             FROM assets a LEFT JOIN versions v ON v.id=a.current ORDER BY a.rowid''')
         jobs = rows(con,'SELECT * FROM jobs ORDER BY id DESC')
         library = rows(con,'''SELECT v.id,v.asset,v.kind FROM versions v
             JOIN assets a ON a.id=v.asset ORDER BY a.name, v.id DESC''')
-        return jsonify(revision=revision,assets=assets,library=library,jobs=jobs,key=key_path.exists(),models=models,
+        return jsonify(revision=revision,groups=groups,assets=assets,library=library,jobs=jobs,key=key_path.exists(),models=models,
                        googleModels=google_models,serverTime=time.time(),googleKey=keys["google"].exists(),
                        alternate=alternate,alternateKey=alternate_key.exists(),alternateModel=alternate_model)
 
@@ -198,7 +342,7 @@ def export_game():
                        json_extract(j.params,'$.model') AS model
                 FROM assets a JOIN versions v ON v.id=a.current AND v.asset=a.id
                 LEFT JOIN jobs j ON j.id=v.job
-                WHERE v.kind IN ('Upload','Generated') ORDER BY a.id
+                WHERE a.archived='' AND v.kind IN ('Upload','Generated') ORDER BY a.id
             """):
                 category = row['category']
                 slug = row['id'].removeprefix(category+'-')
@@ -258,6 +402,9 @@ def detail(asset):
         if not con.execute('SELECT 1 FROM assets WHERE id=?',(asset,)).fetchone():
             abort(404)
         if request.method == 'POST':
+            con.execute('BEGIN IMMEDIATE')
+            if con.execute("SELECT 1 FROM assets WHERE id=? AND archived!=''",(asset,)).fetchone():
+                abort(409,'Restore this resource before editing.')
             change(con,asset)
         return jsonify(rows(con,'''SELECT id,kind,w,h,job,created FROM versions
             WHERE asset=? ORDER BY id DESC''',(asset,)))

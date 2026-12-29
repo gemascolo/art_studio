@@ -215,3 +215,57 @@ class StudioTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Local edits'):
                 install(archive,project)
             self.assertEqual(sprite.read_bytes(),b'local edit')
+
+    def test_resource_lifecycle(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory, patch.object(app,'data',Path(directory)), patch.object(app,'source',Path(directory)):
+            folder=Path(directory)
+            (folder/'cities').mkdir()
+            base=[['Creatures','wolf','Wolf','','nature',{'power':2}],
+                  ['Heroes','mage','Mage','','caster'],['Buildings','mill','Mill','','']]
+            (folder/'catalog.json').write_text(json.dumps(base))
+            app.setup()
+            client=app.app.test_client()
+            auth=('admin','secret')
+            def post(path,**kwargs):
+                return client.post(path,auth=auth,headers={'X-Studio':'1'},**kwargs)
+            def assets():
+                return {a['id']:a for a in client.get('/api',auth=auth).json['assets']}
+            def edit(op,**values):
+                return post('/resources',data=dict(op=op,**values))
+            for category in app.groups:
+                created=edit('create',category=category,slug='custom',name='Custom')
+                self.assertEqual(created.status_code,200)
+                key=created.json['id']
+                self.assertEqual(edit('create',category=category,slug='custom',name='Copy').status_code,409)
+                self.assertEqual(edit('update',id=key,name='New name').status_code,200)
+                self.assertEqual(edit('delete',id=key).status_code,200)
+                self.assertEqual(assets()[key]['archived'],'Studio')
+                self.assertEqual(edit('restore',id=key).status_code,200)
+                self.assertEqual(assets()[key]['name'],'New name')
+            self.assertEqual(edit('create',category='Heroes',slug='../bad',name='X').status_code,400)
+            image=app.png(Image.new('RGBA',(4,4)))
+            wolf='/asset/Creatures-wolf'
+            version=post(wolf,data=dict(op='upload',file=(io.BytesIO(image),'w.png'))).json[0]['id']
+            post(wolf,data=dict(op='save',prompt='Howling'))
+            edit('delete',id='Heroes-mage')
+            changed=[['Creatures','bear','Bear','','nature'],*base[1:]]
+            self.assertEqual(post('/catalog?apply=1',json=base[:1]).status_code,400)
+            self.assertEqual(post('/catalog?apply=1',json=base+base).status_code,400)
+            self.assertEqual(len(post('/catalog',json=changed).json['changes']),2)
+            self.assertNotIn('Creatures-bear',assets())
+            result=post('/catalog?apply=1',json=changed).json
+            self.assertEqual(result['counts']['Creatures'],2)
+            self.assertEqual(assets()['Creatures-wolf']['archived'],'Godot')
+            self.assertEqual(post(wolf,data=dict(op='save',prompt='No')).status_code,409)
+            self.assertEqual(client.get('/export.zip',auth=auth).status_code,409)
+            app.setup()
+            self.assertTrue(assets()['Creatures-wolf']['absent'])
+            base[0][5]['power']=3
+            result=post('/catalog?apply=1',json=base).json
+            self.assertIn('power',str(result['changes']))
+            self.assertEqual(post('/catalog',json=base).json['changes'],[])
+            restored=assets()['Creatures-wolf']
+            self.assertEqual((restored['archived'],restored['current'],restored['prompt']),('',version,'Howling'))
+            self.assertEqual(assets()['Heroes-mage']['archived'],'Studio')
+            self.assertIn('Removed from Godot',str(client.get('/changes',auth=auth).json))

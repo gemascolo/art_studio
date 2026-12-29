@@ -18,7 +18,7 @@ History includes model, prompt, settings, status and estimated OpenAI usage cost
 
 ## Operations
 
-From the project root after Godot editor import, run `tools/art_studio/sync.sh` to refresh the catalogue and deploy to the configured host. Wait for active jobs to finish first. The script uses the local Godot binary, exports game definitions and copies the runtime PNGs. It splits horizontal terrain atlases into individual tiles. It retains older entries and selected studio versions. Raw source sheets are excluded.
+From the Art Studio repository after Godot editor import, run `./sync.sh` to refresh the catalogue and deploy to the configured host. Wait for active jobs to finish first. The script uses the local Godot binary, exports game definitions and copies the runtime PNGs. It splits horizontal terrain atlases into individual tiles. Missing game units are archived and selected studio versions are retained. Raw source sheets are excluded.
 
 The host layout under `~/masterofbattles/studio` uses `src` for Docker Compose, `catalog` for game imports and `data` for the SQLite database, credentials and images. Keep data private. For consistent backups stop the studio container before copying the entire data directory. Run one Gunicorn worker. The job pool processes one request at a time and flags interrupted jobs on restart.
 
@@ -63,3 +63,22 @@ Open the game in Godot to import textures. Review and commit the game changes se
 ## Reference another studio card
 
 Open the destination card and select **Choose from studio**. Search by name, race, category, ID or version number. Switch from **Current artwork** to **All versions** for older versions, unused generations and uploaded references. Select a thumbnail to attach that exact version. **Clear** returns to text-only generation. The source card stays unchanged, and **Reuse settings** restores the original reference even if the source's current artwork has changed. Confirm Generate only if you want to send the selected image and prompt to the provider.
+
+## Manage graphic resources
+
+Use **New resource** for any of the seven categories. The category and ID form a permanent key used by the game, exports, artwork and jobs. **Edit resource** changes the display name, race and tag. Studio edits stay in Studio. Adding a creature here does not define a playable unit in Godot.
+
+**Delete** removes the resource from active counts, new reference searches and future ZIP exports. **Deleted & history** shows changes and lets you inspect the artwork, download versions and restore the same resource. Saved prompts, versions, selected art and generation jobs are retained. Previous downloads and imported game files stay intact.
+
+## Compare units with Godot
+
+From this repository, after importing the project in Godot, run:
+
+```sh
+./sync_units.sh --check
+./sync_units.sh --apply
+```
+
+The first command previews changes and projected active counts. The second reads the game again and applies the complete snapshot over SSH. Refresh the studio after a terminal sync. Alternatively, run `./sync_units.sh` to write `godot-catalog.json`, then choose **Check Godot → Choose catalog** and review before selecting **Apply catalog**. The default project is `../masterofbattles`. Override it with `GAME_DIR` and the engine with `GODOT`.
+
+Checks run on demand. They compare creatures, heroes and buildings by ID. The first detailed check records unit stats as a baseline. Future checks report changes including combat stats and keywords. A renamed ID is a removal and an addition. Missing game entries move to Deleted and return with their history if reintroduced. Manually deleted entries stay deleted until restored. A manually restored entry stays active even while absent from Godot. Studio-created entries remain independent. Keep stable IDs distinct from upcoming game definitions. Local field edits persist until the corresponding game field changes.

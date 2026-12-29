@@ -3,12 +3,30 @@
 <header><strong><i>✦</i> Master of Battles</strong><span>ART STUDIO</span><div class="grow"></div>
 <button id="export">Export to Game</button><button id="history">History</button><button id="settings">Settings</button><a href="https://192.168.1.112:8095/" target="_blank" rel="noopener">Play ↗</a></header>
 <main><div class="row"><h1>Asset library</h1><span id="summary"></span></div>
+<div class="row"><button class="primary" id="addResource">New resource</button><button id="syncCatalog">Check Godot</button><button id="records">Deleted &amp; history</button></div>
 <nav></nav><div class="row controls"><input type="search" id="query" placeholder="Search by name, school or ID…" class="grow" aria-label="Search artwork">
 <select id="race" aria-label="Race"><option value="">All races</option></select>
 <select id="status" aria-label="Status"><option value="">All statuses</option><option>Missing</option><option>Game</option><option>Upload</option><option>Generated</option><option>Has alternatives</option></select>
 <span id="count"></span></div><section id="gallery"></section></main>
 <footer>Art Studio · <span id="revision">Local build</span></footer>
+<dialog id="resourceDialog"><button class="close" aria-label="Close">×</button><h2 id="resourceTitle"></h2>
+<form id="resourceForm"><input type="hidden" name="assetId">
+<label>Category<select name="category"></select></label>
+<label>Permanent ID<input name="slug" required maxlength="96" pattern="[a-z0-9_\-]+" placeholder="forest_guard"></label>
+<label>Name<input name="name" required maxlength="120"></label>
+<label>Race or group<input name="race" maxlength="120"></label>
+<label>Tag or school<input name="tag" maxlength="120"></label>
+<button class="primary">Save resource</button></form></dialog>
+<dialog id="recordsDialog"><button class="close" aria-label="Close">×</button>
+<h2>Deleted resources</h2><p>Select a resource to inspect or restore it.</p><div id="deletedList" class="row"></div>
+<h3>Resource history</h3><div id="changeList"></div></dialog>
+<dialog id="catalogDialog"><button class="close" aria-label="Close">×</button>
+<h2>Check Godot catalog</h2><p>Run <code>./sync_units.sh</code> in the Art Studio repository and choose the resulting catalog JSON. Review the new active counts before applying.</p>
+<p>Missing game creatures, heroes and buildings move to Deleted. Studio-created resources stay active.</p>
+<label class="upload">Choose catalog<input type="file" id="catalogFile" accept=".json"></label>
+<div id="catalogReview"></div><button class="primary" id="applyCatalog" disabled>Apply catalog</button></dialog>
 <dialog id="editor"><button class="close" aria-label="Close">×</button><small id="meta"></small><h2 id="title"></h2>
+<div class="row"><button id="editResource">Edit resource</button><button id="deleteResource">Delete</button><button id="restoreResource">Restore</button></div>
 <div class="columns"><section><div id="preview"></div><div id="caption"></div>
 <div class="row"><button id="use">Set current</button><a id="download">Download PNG</a>
 <label class="upload">Upload artwork<input type="file" id="upload" accept="image/png,image/jpeg,image/webp"></label></div>

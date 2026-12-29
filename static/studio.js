@@ -30,7 +30,7 @@ function art(v,small=true){
 }
 function render(){
   const query=$('query').value.toLowerCase().trim(), status=$('status').value;
-  const list=state.assets.filter(a=>(category==='All'||a.category===category)
+  const list=state.assets.filter(a=>!a.archived && (category==='All'||a.category===category)
     && (!$('race').value||a.race===$('race').value)
     && (!status||a.status===status||(status==='Has alternatives'&&a.total>Number(!!a.current)))
     && [a.name,a.tag,a.race,a.id].join(' ').toLowerCase().includes(query));
@@ -85,6 +85,7 @@ function log(container,jobs){
       for(const k of ['prompt','model','n','quality','background','size'])fields[k].value=params[k];
       chooseReference(job.ref);updateProvider();
     };
+    reuse.hidden=!!target.archived;
     entry.append(title,node('p',job.created+' UTC · '+params.model+' · '+params.n+' × '+(isGoogle(params.model)?({'1024x1024':'1:1','1536x1024':'3:2','1024x1536':'2:3'}[params.size]+' · 1K'):params.size)+' · '+params.quality+' · '+params.background+(job.ref?' · reference #'+job.ref:'')+(job.cost==null?'':' · ~$'+job.cost.toFixed(4))),node('p',params.prompt),reuse);
     container.append(entry);
   }
@@ -148,8 +149,10 @@ $('credentials').elements.provider.onchange=()=>{$('testResult').textContent='';
 async function refresh(){
   state=await api('/api');
   clockOffset=state.serverTime-Date.now()/1000;
-  const n=state.assets.filter(a=>!a.current).length;
-  $('summary').textContent=state.assets.length+' assets  ·  '+(state.assets.length-n)+' illustrated  ·  '+n+' missing';
+  const active=state.assets.filter(a=>!a.archived);
+  const n=active.filter(a=>!a.current).length;
+  filters();
+  $('summary').textContent=active.length+' assets  ·  '+(active.length-n)+' illustrated  ·  '+n+' missing · '+(state.assets.length-active.length)+' deleted';
   updateProvider();
   const busy=state.jobs.some(j=>j.status==='Running');
   $('spend').textContent='Estimated total $'+state.jobs.reduce((sum,j)=>sum+(j.cost||0),0).toFixed(4)+' · '+state.jobs.filter(j=>j.cost==null).length+' without price estimates. Estimates exclude cache discounts.';
@@ -202,7 +205,7 @@ function renderReferences(){
   results.replaceChildren();
   for(const v of state.library){
     const a=sources.get(v.asset);
-    if(!a || a.id===asset.id || ($('artScope').value==='current' && a.current!==v.id))continue;
+    if(!a || a.archived || a.id===asset.id || ($('artScope').value==='current' && a.current!==v.id))continue;
     if(![a.name,a.category,a.race,a.tag,a.id,'#'+v.id].join(' ').toLowerCase().includes(query))continue;
     const button=node('button',null,'card'), thumb=node('div',null,'art');
     thumb.append(art(v.id));
@@ -285,8 +288,7 @@ async function openAsset(a){
   const original=originalPrompt(a);
   fields.prompt.value=creature && (!a.prompt || a.prompt===original)?spritePrompt(a,'transparent'):a.prompt||original;
   syncSpritePrompt();
-  $('title').textContent=a.name;
-  $('meta').textContent=[a.category,a.race,a.tag].filter(Boolean).join(' / ');
+  setHeading(a);
   log($('recent'),state.jobs.filter(j=>j.asset===a.id));
   versions=[];show(null);
   editor.showModal();editor.scrollTop=0;
@@ -314,7 +316,7 @@ form.onsubmit=async e=>{
 };
 $('export').onclick=async()=>{
   await refresh();
-  const items=state.assets.filter(a=>['Generated','Upload'].includes(a.status));
+  const items=state.assets.filter(a=>!a.archived&&['Generated','Upload'].includes(a.status));
   $('packageCount').textContent=items.length?items.length+' current PNGs and a version manifest.':'Choose Set current on a generated version or upload artwork first.';
   $('zip').hidden=!items.length;
   $('packageList').replaceChildren(...items.map(a=>{
@@ -342,13 +344,115 @@ async function boot(){
     link.rel='noopener noreferrer';
     $('revision').replaceChildren(link);
   }
-  for(const race of [...new Set(state.assets.map(a=>a.race).filter(Boolean))].sort())$('race').add(new Option(race,race));
+  for(const group of state.groups)resource.category.add(new Option(group,group));
   if(state.alternate)$('credentials').elements.provider.add(new Option(state.alternate,'alternate'));
   for(const model of state.models)fields.model.add(new Option(isGoogle(model)?'Google · '+state.googleModels[model]:model===state.alternateModel?model:'OpenAI · '+model.split('-').pop(),model));
-  for(const name of ['All',...new Set(state.assets.map(a=>a.category))]){
-    const b=node('button',name,name===category?'active':'');
-    b.onclick=()=>{document.querySelector('nav .active').classList.remove('active');b.classList.add('active');category=name;render()};
-    document.querySelector('nav').append(b);
+}
+function filters(){
+  const active=state.assets.filter(a=>!a.archived);
+  const race=$('race').value;
+  $('race').replaceChildren(new Option('All races',''));
+  for(const r of [...new Set(active.map(a=>a.race).filter(Boolean))].sort())$('race').add(new Option(r,r));
+  $('race').value=race;
+  const nav=document.querySelector('nav');
+  nav.replaceChildren();
+  for(const name of ['All',...state.groups]){
+    const count=name==='All'?active.length:active.filter(a=>a.category===name).length;
+    const b=node('button',name+' ('+count+')',name===category?'active':'');
+    b.onclick=()=>{category=name;filters();render()};
+    nav.append(b);
   }
 }
+const resource=$('resourceForm').elements;
+function editResource(a){
+  $('resourceForm').reset();
+  $('resourceTitle').textContent=a?'Edit resource':'New resource';
+  resource.assetId.value=a?.id||'';
+  resource.category.value=a?.category||(category==='All'?state.groups[0]:category);
+  resource.slug.value=a?a.id.slice(a.category.length+1):'';
+  resource.slug.disabled=resource.category.disabled=!!a;
+  for(const k of ['name','race','tag'])resource[k].value=a?.[k]||'';
+  $('resourceDialog').showModal();
+}
+$('addResource').onclick=()=>editResource(null);
+$('editResource').onclick=()=>editResource(asset);
+$('resourceForm').onsubmit=async e=>{
+  e.preventDefault();
+  const body=new FormData(e.target), id=resource.assetId.value;
+  body.set('op',id?'update':'create');
+  body.set('id',id);
+  const result=await api('/resources',body);
+  $('resourceDialog').close();
+  if(!id){
+    category=resource.category.value;
+    for(const key of ['query','status','race'])$(key).value='';
+  }
+  await refresh();
+  const a=state.assets.find(x=>x.id===result.id);
+  if(id){
+    asset=a;
+    setHeading(a);
+  }else await openAsset(a);
+};
+function setHeading(a){
+  $('title').textContent=a.name;
+  $('meta').textContent=[a.id,a.race,a.tag,a.absent?'Removed from Godot':a.origin].filter(Boolean).join(' / ');
+  $('editor').classList.toggle('deleted',!!a.archived);
+  $('restoreResource').hidden=!a.archived;
+  $('editResource').hidden=$('deleteResource').hidden=!!a.archived;
+}
+async function archiveResource(op){
+  if(op==='delete'&&!confirm('Delete '+asset.name+' from the active library and exports? You can restore its versions and history later.'))return;
+  const body=new FormData();
+  body.set('op',op);body.set('id',asset.id);
+  await api('/resources',body);
+  editor.close();
+  await refresh();
+  toast(op==='delete'?'Moved to Deleted':'Resource restored');
+}
+$('deleteResource').onclick=()=>archiveResource('delete');
+$('restoreResource').onclick=()=>archiveResource('restore');
+$('records').onclick=async()=>{
+  await refresh();
+  const changes=await api('/changes');
+  const deleted=state.assets.filter(a=>a.archived);
+  $('deletedList').replaceChildren(...deleted.map(a=>{
+    const b=node('button',a.name+' · '+a.category+' · '+a.archived);
+    b.onclick=()=>{$('recordsDialog').close();openAsset(a)};
+    return b;
+  }));
+  if(!deleted.length)$('deletedList').textContent='No deleted resources.';
+  $('changeList').replaceChildren(...changes.map(c=>{
+    const entry=node('article');
+    entry.append(node('b',c.asset+' · '+c.action),node('p',c.created+' UTC'),node('p',c.details));
+    return entry;
+  }));
+  $('recordsDialog').showModal();
+};
+let catalogText='';
+$('syncCatalog').onclick=()=>{
+  $('catalogFile').value='';
+  $('catalogReview').textContent='';
+  $('applyCatalog').disabled=true;
+  $('catalogDialog').showModal();
+};
+async function submitCatalog(apply){
+  const response=await fetch('/catalog'+(apply?'?apply=1':''),{method:'POST',body:catalogText,
+    headers:{'Content-Type':'application/json','X-Studio':'1'}});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'Invalid catalog');
+  $('catalogReview').replaceChildren(node('p',Object.entries(data.counts).map(([k,n])=>k+' '+n).join(' · ')),
+    node('b',data.changes.length+' changes'),...data.changes.map(([id,action,details])=>node('p',action+' · '+id+' · '+details)));
+  $('applyCatalog').disabled=apply;
+  if(apply){await refresh();toast('Godot catalog synced')}
+}
+$('catalogFile').onchange=async e=>{
+  $('applyCatalog').disabled=true;
+  $('catalogReview').textContent='';
+  const file=e.target.files[0];
+  if(!file)return;
+  catalogText=await file.text();
+  await submitCatalog(false);
+};
+$('applyCatalog').onclick=()=>submitCatalog(true);
 boot();
