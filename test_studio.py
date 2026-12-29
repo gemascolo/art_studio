@@ -182,6 +182,7 @@ class StudioTest(unittest.TestCase):
         client = app.app.test_client()
         auth = ('admin','secret')
         self.assertEqual(client.get('/export.zip').status_code,401)
+        self.assertEqual(client.get('/export.json').status_code,401)
         with tempfile.TemporaryDirectory() as directory, patch.object(app,'data',Path(directory)):
             app.setup()
             self.assertEqual(client.get('/export.zip',auth=auth).status_code,409)
@@ -203,6 +204,9 @@ class StudioTest(unittest.TestCase):
                 self.assertEqual(len(z.namelist()),2)
                 info = json.loads(z.read('scripts/studio_art/manifest.json'))
                 self.assertNotIn('private',str(info))
+                direct = client.get('/export.json',auth=auth).json
+                self.assertEqual(direct['assets'],info['assets'])
+                self.assertEqual(direct['project'],app.default_id)
                 self.assertEqual(info['assets'][0]['version'],v)
                 self.assertEqual(info['assets'][0]['model'],'sample')
             project = Path(directory)

@@ -67,6 +67,11 @@
 <p id="testResult" role="status"></p><button id="remove">Remove key</button></dialog>
 <dialog id="publishDialog"><button class="close" aria-label="Close">×</button>
 <h2>Publish to Game</h2>
+<h3>Local Godot project</h3>
+<p>Choose the game folder containing <code>project.godot</code>. Save current uploads and generated artwork under <code>scripts/studio_art/</code>. Existing local edits are protected.</p>
+<div class="row"><button id="saveFolder" class="primary">Download to game folder</button><a id="folderZip" download>Download ZIP</a></div>
+<p id="folderStatus" role="status"></p>
+<h3>Live web game</h3>
 <p>Update the live Master of Battles game on port 8095 with current creature and hero sprites. Other artwork stays in Studio. The server builds and tests a copy before replacing the live game.</p>
 <b id="publishSummary"></b><div id="publishItems"></div>
 <progress hidden id="publishProgress" aria-label="Publishing"></progress>

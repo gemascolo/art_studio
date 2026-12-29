@@ -437,35 +437,47 @@ def publication():
         return jsonify(queued=True),202
 
 
+def export_manifest(con):
+    entries = []
+    for row in con.execute("""
+        SELECT a.id,a.category,v.id AS version,v.kind,v.digest,v.w,v.h,
+               json_extract(j.params,'$.model') AS model
+        FROM assets a JOIN versions v ON v.id=a.current AND v.asset=a.id
+        LEFT JOIN jobs j ON j.id=v.job
+        WHERE a.archived='' AND v.kind IN ('Upload','Generated') ORDER BY a.id
+    """):
+        category = row['category']
+        slug = row['id'].removeprefix(category+'-')
+        if not re.fullmatch('[A-Za-z]+',category) or not re.fullmatch('[A-Za-z0-9_-]+',slug):
+            abort(409, 'Invalid asset ID in selection.')
+        path = f'scripts/studio_art/{category.lower()}/{slug}.png'
+        entries.append(dict(id=row['id'], version=row['version'], kind=row['kind'],
+                            model=row['model'], width=row['w'], height=row['h'],
+                            sha256=row['digest'], path=path))
+    if not entries:
+        abort(409, 'Set a generated or uploaded version as current first.')
+    return dict(schema=1, project=g.project['id'], revision=revision,
+                exported=datetime.now(timezone.utc).isoformat(),assets=entries)
+
+
+@app.get('/export.json')
+def download_manifest():
+    with db() as con:
+        return jsonify(export_manifest(con))
+
+
 @app.get('/export.zip')
 def export_game():
-    # A single SELECT keeps the PNGs and manifest in the same SQLite snapshot.
     archive = tempfile.SpooledTemporaryFile(max_size=4 * 1024**2)
-    entries = []
     try:
         with db() as con, zipfile.ZipFile(archive, 'w') as bundle:
-            for row in con.execute("""
-                SELECT a.id,a.category,v.id AS version,v.kind,v.digest,v.w,v.h,v.raw,
-                       json_extract(j.params,'$.model') AS model
-                FROM assets a JOIN versions v ON v.id=a.current AND v.asset=a.id
-                LEFT JOIN jobs j ON j.id=v.job
-                WHERE a.archived='' AND v.kind IN ('Upload','Generated') ORDER BY a.id
-            """):
-                category = row['category']
-                slug = row['id'].removeprefix(category+'-')
-                if not re.fullmatch('[A-Za-z]+',category) or not re.fullmatch('[A-Za-z0-9_-]+',slug):
-                    abort(409, 'Invalid asset ID in selection.')
-                path = f'scripts/studio_art/{category.lower()}/{slug}.png'
-                if hashlib.sha256(row['raw']).hexdigest() != row['digest']:
-                    abort(409, 'Image checksum mismatch for '+row['id'])
-                bundle.writestr(path, row['raw'])
-                entries.append(dict(id=row['id'], version=row['version'], kind=row['kind'],
-                                    model=row['model'], width=row['w'], height=row['h'],
-                                    sha256=row['digest'], path=path))
-            if not entries:
-                abort(409, 'Set a generated or uploaded version as current first.')
-            manifest = dict(schema=1, project=g.project['id'], revision=revision, exported=datetime.now(timezone.utc).isoformat(),
-                            assets=entries)
+            con.execute('BEGIN')
+            manifest = export_manifest(con)
+            for item in manifest['assets']:
+                raw = con.execute('SELECT raw FROM versions WHERE id=?',(item['version'],)).fetchone()[0]
+                if hashlib.sha256(raw).hexdigest() != item['sha256']:
+                    abort(409, 'Image checksum mismatch for '+item['id'])
+                bundle.writestr(item['path'],raw)
             bundle.writestr('scripts/studio_art/manifest.json', json.dumps(manifest,indent=2))
         archive.seek(0)
         return send_file(archive, mimetype='application/zip', as_attachment=True,

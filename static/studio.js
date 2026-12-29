@@ -337,6 +337,73 @@ form.onsubmit=async e=>{
   e.preventDefault();
   if(confirm('Send prompt'+(fields.ref.value?' and reference '+fields.ref.selectedOptions[0].text:'')+' to '+providerName()+' for '+fields.n.value+' paid image(s)?'))await mutate('generate');
 };
+async function localFile(dir,name){
+  try{return await (await dir.getFileHandle(name)).getFile()}
+  catch(error){if(error.name==='NotFoundError')return null;throw error}
+}
+async function digest(bytes){
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+}
+async function writeLocal(dir,name,data){
+  const handle=await dir.getFileHandle(name,{create:true});
+  const stream=await handle.createWritable();
+  try{await stream.write(data);await stream.close()}
+  catch(error){await stream.abort().catch(()=>{});throw error}
+}
+async function downloadArtwork(root,status){
+  if(!await localFile(root,'project.godot'))throw Error('Choose the game root containing project.godot.');
+  const manifest=await api('/export.json');
+  if(manifest.project!==projectId)throw Error('Wrong project in export.');
+  const scripts=await root.getDirectoryHandle('scripts',{create:true});
+  const folder=await scripts.getDirectoryHandle('studio_art',{create:true});
+  const old=await localFile(folder,'manifest.json');
+  const prior=old?JSON.parse(await old.text()):{assets:[]};
+  if(prior.project && prior.project!==projectId)throw Error('This folder contains artwork for another project.');
+  const known=new Map(prior.assets.map(a=>[a.path,a.sha256]));
+  const changes=[];
+  for(const item of manifest.assets){
+    const match=/^scripts\/studio_art\/([a-z]+)\/([a-zA-Z0-9_-]+\.png)$/.exec(item.path);
+    if(!match)throw Error('Invalid asset path.');
+    const dir=await folder.getDirectoryHandle(match[1],{create:true}), name=match[2];
+    const file=await localFile(dir,name);
+    const previous=file?await digest(await file.arrayBuffer()):null;
+    if(previous===item.sha256)continue;
+    if(file && previous!==known.get(item.path))throw Error('Local changes detected in '+item.path+'. No artwork was overwritten.');
+    changes.push({item,dir,name,previous});
+  }
+  if(!changes.length && old && prior.project===manifest.project && JSON.stringify(prior.assets)===JSON.stringify(manifest.assets)){status.textContent='All '+manifest.assets.length+' images are up to date.';return}
+  if(!confirm('Save '+changes.length+' new or updated images and the manifest in '+root.name+'/scripts/studio_art/? Other files stay in place.')){
+    status.textContent='Download canceled.';return;
+  }
+  for(const [i,{item,dir,name,previous}] of changes.entries()){
+    status.textContent='Saving '+(i+1)+' of '+changes.length+' · '+name;
+    const response=await fetch(scoped('/image/'+item.version));
+    if(!response.ok)throw Error('Download failed for '+name+'. Retry to resume.');
+    const bytes=await response.arrayBuffer();
+    if(await digest(bytes)!==item.sha256)throw Error('Checksum mismatch for '+name);
+    const current=await localFile(dir,name);
+    if((current?await digest(await current.arrayBuffer()):null)!==previous)throw Error('File changed during download: '+name);
+    await writeLocal(dir,name,bytes);
+  }
+  await writeLocal(folder,'manifest.json',JSON.stringify(manifest,null,2));
+  status.textContent='Saved '+changes.length+' images in '+root.name+'/scripts/studio_art/. Open Godot to import them.';
+}
+$('folderZip').href=scoped('/export.zip');
+if(!window.showDirectoryPicker || !window.crypto?.subtle){
+  $('saveFolder').hidden=true;
+  $('folderStatus').textContent='For direct folder access, use a browser with folder writing enabled. Alternatively, download the ZIP and run python3 import_art.py ~/Downloads/master-of-battles-art.zip ../masterofbattles from the Art Studio repository.';
+}
+$('saveFolder').onclick=async()=>{
+  const status=$('folderStatus');
+  $('saveFolder').disabled=true;
+  try{
+    const root=await window.showDirectoryPicker({id:'master-of-battles',mode:'readwrite'});
+    status.textContent='Checking local artwork…';
+    await downloadArtwork(root,status);
+  }catch(error){status.textContent=error.name==='AbortError'?'Download canceled.':error.message}
+  finally{$('saveFolder').disabled=false}
+};
 const publishDialog=$('publishDialog');
 let publicationTimer;
 async function reviewPublication(){
